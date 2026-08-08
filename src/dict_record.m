@@ -1,0 +1,153 @@
+#import <Foundation/Foundation.h>
+#import <CoreServices/CoreServices.h>
+#import <dlfcn.h>
+
+typedef CFSetRef (*CopyAvailableDictionariesFn)(void);
+typedef CFStringRef (*DictionaryGetShortNameFn)(DCSDictionaryRef);
+typedef CFStringRef (*DictionaryGetNameFn)(DCSDictionaryRef);
+typedef CFArrayRef (*CopyRecordsFn)(DCSDictionaryRef, CFStringRef, uint64_t, int64_t);
+typedef CFStringRef (*RecordCopyDataFn)(CFTypeRef, long);
+typedef CFStringRef (*RecordGetHeadwordFn)(CFTypeRef);
+
+static const char *kDictionaryServicesPath =
+    "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/"
+    "DictionaryServices.framework/Versions/A/DictionaryServices";
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        void *handle = dlopen(kDictionaryServicesPath, RTLD_LAZY);
+        if (!handle) {
+            fprintf(stderr, "Could not open DictionaryServices.\n");
+            return 1;
+        }
+
+        CopyAvailableDictionariesFn copyAvailable =
+            (CopyAvailableDictionariesFn)dlsym(handle, "DCSCopyAvailableDictionaries");
+        DictionaryGetShortNameFn getShortName =
+            (DictionaryGetShortNameFn)dlsym(handle, "DCSDictionaryGetShortName");
+        DictionaryGetNameFn getName =
+            (DictionaryGetNameFn)dlsym(handle, "DCSDictionaryGetName");
+        CopyRecordsFn copyRecords =
+            (CopyRecordsFn)dlsym(handle, "DCSCopyRecordsForSearchString");
+        RecordCopyDataFn copyData =
+            (RecordCopyDataFn)dlsym(handle, "DCSRecordCopyData");
+        RecordGetHeadwordFn getHeadword =
+            (RecordGetHeadwordFn)dlsym(handle, "DCSRecordGetHeadword");
+
+        if (!copyAvailable || !getShortName || !getName || !copyRecords || !copyData || !getHeadword) {
+            fprintf(stderr, "Required DictionaryServices functions are unavailable.\n");
+            dlclose(handle);
+            return 1;
+        }
+
+        CFSetRef dictionaries = copyAvailable();
+        if (!dictionaries) {
+            fprintf(stderr, "Could not enumerate dictionaries.\n");
+            dlclose(handle);
+            return 1;
+        }
+
+        CFIndex count = CFSetGetCount(dictionaries);
+        const void **values = malloc(sizeof(void *) * (size_t)count);
+        CFSetGetValues(dictionaries, values);
+
+        if (argc == 2 && strcmp(argv[1], "--list") == 0) {
+            for (CFIndex i = 0; i < count; i++) {
+                DCSDictionaryRef dictionary = (DCSDictionaryRef)values[i];
+                CFStringRef shortNameRef = getShortName(dictionary);
+                CFStringRef nameRef = getName(dictionary);
+
+                if (!shortNameRef) continue;
+
+                NSString *shortName = (__bridge NSString *)shortNameRef;
+                NSString *name = nameRef ? (__bridge NSString *)nameRef : @"";
+                printf("%s\t%s\n", shortName.UTF8String, name.UTF8String);
+            }
+
+            free(values);
+            CFRelease(dictionaries);
+            dlclose(handle);
+            return 0;
+        }
+
+        if (argc != 3) {
+            fprintf(stderr, "Usage: dict_record <dictionary-short-name> <word>\n");
+            fprintf(stderr, "       dict_record --list\n");
+            free(values);
+            CFRelease(dictionaries);
+            dlclose(handle);
+            return 1;
+        }
+
+        NSString *wantedDictionary = [NSString stringWithUTF8String:argv[1]];
+        NSString *word = [NSString stringWithUTF8String:argv[2]];
+        DCSDictionaryRef selected = NULL;
+
+        for (CFIndex i = 0; i < count; i++) {
+            DCSDictionaryRef dictionary = (DCSDictionaryRef)values[i];
+            CFStringRef shortNameRef = getShortName(dictionary);
+            if (!shortNameRef) continue;
+
+            NSString *shortName = (__bridge NSString *)shortNameRef;
+            if ([shortName isEqualToString:wantedDictionary]) {
+                selected = dictionary;
+                break;
+            }
+        }
+
+        if (!selected) {
+            fprintf(stderr, "Dictionary not found: %s\n", wantedDictionary.UTF8String);
+            free(values);
+            CFRelease(dictionaries);
+            dlclose(handle);
+            return 1;
+        }
+
+        CFArrayRef records = copyRecords(selected, (__bridge CFStringRef)word, 0, 20);
+        if (!records || CFArrayGetCount(records) == 0) {
+            fprintf(stderr, "No dictionary entry found for: %s\n", word.UTF8String);
+            if (records) CFRelease(records);
+            free(values);
+            CFRelease(dictionaries);
+            dlclose(handle);
+            return 1;
+        }
+
+        CFTypeRef chosenRecord = NULL;
+        for (CFIndex i = 0; i < CFArrayGetCount(records); i++) {
+            CFTypeRef record = CFArrayGetValueAtIndex(records, i);
+            CFStringRef headwordRef = getHeadword(record);
+            if (!headwordRef) continue;
+
+            NSString *headword = (__bridge NSString *)headwordRef;
+            if ([headword caseInsensitiveCompare:word] == NSOrderedSame) {
+                chosenRecord = record;
+                break;
+            }
+        }
+
+        if (!chosenRecord) {
+            chosenRecord = CFArrayGetValueAtIndex(records, 0);
+        }
+
+        CFStringRef data = copyData(chosenRecord, 0);
+        if (!data) {
+            fprintf(stderr, "Could not retrieve dictionary XHTML.\n");
+            CFRelease(records);
+            free(values);
+            CFRelease(dictionaries);
+            dlclose(handle);
+            return 1;
+        }
+
+        printf("%s\n", [(__bridge NSString *)data UTF8String]);
+
+        CFRelease(data);
+        CFRelease(records);
+        free(values);
+        CFRelease(dictionaries);
+        dlclose(handle);
+    }
+
+    return 0;
+}
