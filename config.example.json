@@ -4,13 +4,7 @@
     "model": "Refold Sentence Miner: Word Only"
   },
   "profiles": {
-    "it": {
-      "deck": "ITA",
-      "dictionary": "Italian - English"
-    },
-    "en": {
-      "deck": "EN",
-      "dictionary": "English"
-    }
+    "it": { "deck": "ITA", "dictionary": "Italian - English" },
+    "en": { "deck": "EN", "dictionary": "English" }
   }
 }

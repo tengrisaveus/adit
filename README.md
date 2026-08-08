@@ -1,193 +1,100 @@
-# Safari Anki Miner
+# safari-anki
 
-Add vocabulary from Safari to Anki with the macOS dictionaries you already use in **Look Up**.
+I read Italian articles in Safari and I got tired of copying words into Anki by
+hand. This is the script I ended up with: select a word, press a shortcut, and
+the card is in Anki with the dictionary entry and the sentence I found it in.
 
-Safari Anki Miner captures a selected word and its surrounding text, retrieves a structured dictionary entry from macOS DictionaryServices, formats it for Anki, and creates a note through AnkiConnect.
+It uses the same macOS dictionaries as Look Up, so the definitions are the
+Oxford ones Apple ships, not a web lookup.
 
-Current profiles:
+## How it works
 
-- **Italian** → Italian–English dictionary → configurable Anki deck
-- **English** → English dictionary → configurable Anki deck
+```
+Safari selection  ->  Shortcut (JS)  ->  safari_anki.py
+                                            |-- dict_record   (DictionaryServices)
+                                            |-- dict_format   (XHTML -> card HTML)
+                                            `-- AnkiConnect   (localhost:8765)
+```
 
-The profile system is intentionally extensible so additional languages can be added later.
+`dict_record.m` is a small Objective-C helper. The documented API
+(`DCSCopyTextDefinition`) returns flat text from whichever dictionary matches
+first, which is useless when you have several dictionaries enabled and want the
+Italian-English one specifically. So the helper resolves a few **undocumented**
+DictionaryServices symbols with `dlsym` and pulls the structured XHTML record
+instead. Their signatures are not documented either, so I guessed them from
+usage - it works on my machine, on macOS 14, and Apple can break it whenever
+they like. Don't build anything serious on top of this.
 
-## What it does
+## Setup
 
-1. Select a word in Safari.
-2. Run a macOS Shortcut / keyboard shortcut.
-3. The Shortcut sends the selected word and surrounding text to `safari-anki`.
-4. `safari-anki` queries the configured Apple dictionary.
-5. The structured XHTML dictionary record is parsed and converted into compact HTML.
-6. The note is added to Anki through AnkiConnect.
-
-The formatter keeps definitions readable instead of flattening the entire dictionary entry into one long line. Extra examples can be collapsed under `more examples`.
-
-## Requirements
-
-- macOS
-- Safari
-- Anki
-- [AnkiConnect](https://ankiweb.net/shared/info/2055492159)
-- Python 3
-- Xcode Command Line Tools (`clang`)
-
-> [!WARNING]
-> This project uses undocumented DictionaryServices functions to select individual macOS dictionaries and retrieve their structured XHTML records. It is intended for personal macOS automation, not App Store distribution, and may require updates after a future macOS release.
-
-No dictionary data is bundled or redistributed by this repository. Dictionary entries are read locally from dictionaries installed on the user's Mac.
-
-## Install
-
-Clone the repository and run:
+You need Anki with [AnkiConnect](https://ankiweb.net/shared/info/2055492159),
+Xcode Command Line Tools, and the dictionaries you want enabled in
+Dictionary.app (Settings -> tick the ones you use).
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/safari-anki.git
+git clone https://github.com/tengrisaveus/safari-anki.git
 cd safari-anki
-./install.sh
+make
+cp config.example.json config.json
 ```
 
-The installer:
-
-- compiles the DictionaryServices helper;
-- installs the runtime under `~/.local/share/safari-anki`;
-- installs `safari-anki` under `~/.local/bin`;
-- checks AnkiConnect;
-- lists available decks;
-- creates `~/.config/safari-anki/config.json`.
-
-If `~/.local/bin` is not in your shell `PATH`, this does not affect the Shortcuts below because they call the executable by its full path.
-
-## Safari and Shortcuts permissions
-
-### Safari
-
-Enable:
-
-1. **Safari → Settings → Advanced → Show features for web developers**
-2. **Develop → Allow JavaScript from Apple Events**
-
-### Shortcuts
-
-Enable:
-
-**Shortcuts → Settings → Advanced → Allow Running Scripts**
-
-## Create the Safari Shortcuts
-
-Create one Shortcut for each profile. Both use the same JavaScript from [`shortcuts/safari-selection.js`](shortcuts/safari-selection.js).
-
-### 1. Add Italian to Anki
-
-Add **Run JavaScript on Active Safari Tab** and paste the contents of `shortcuts/safari-selection.js`.
-
-Then add **Run Shell Script**:
+Edit `config.json` - deck names, your note type, and the dictionary names as
+macOS spells them. Then:
 
 ```bash
-~/.local/bin/safari-anki it
+python3 safari_anki.py --check
 ```
 
-Set **Pass Input** to **to stdin**.
+It tells you which decks, fields and dictionaries are missing, and prints the
+dictionary names it can actually see.
 
-In Shortcut Details, enable **Use as Quick Action → Services Menu** and assign a keyboard shortcut if desired.
+The note type in my config is `Refold Sentence Miner: Word Only`. Any note type
+works as long as it has these five fields, because the mapping is hardcoded:
+`Word`, `Definitions 1`, `Definitions 2`, `Example Sentence`,
+`Sentence Translation`. Only `Word`, `Definitions 1` and `Example Sentence` get
+filled; I write the translation myself when I review.
 
-### 2. Add English to Anki
+## The Shortcut
 
-Duplicate the Italian Shortcut and change only the shell command:
+Turn these on first:
+
+- Safari -> Settings -> Advanced -> Show features for web developers, then
+  Develop -> Allow JavaScript from Apple Events
+- Shortcuts -> Settings -> Advanced -> Allow Running Scripts
+
+Then build a shortcut with three actions:
+
+1. **Run JavaScript on Active Safari Tab** - paste `safari-selection.js`
+2. **Run Shell Script** - `python3 /path/to/safari-anki/safari_anki.py it`,
+   Pass Input: **to stdin**
+3. **Show Notification** - the shell script's result
+
+The third one matters. The script always prints one line and exits 0
+(`Added to ITA: provare`, `Already in ITA: provare`, `Anki is not running`), so
+the notification is the only feedback you get.
+
+In Shortcut Details enable *Use as Quick Action -> Services Menu* and give it a
+key combo. Duplicate the shortcut and change `it` to `en` for the English
+dictionary.
+
+## Known rough edges
+
+- The JS takes the selected word and the text of its parent element. On article
+  pages that's the sentence; on some sites it's the whole paragraph.
+- Only Italian-English and English are implemented in `dict_format.py`. Other
+  dictionaries use different XHTML classes and need their own branch.
+- Inflected words work by accident: the lookup returns the lemma's record, and
+  if no headword matches exactly the helper takes the first record.
+- No dictionary content is in this repo. The test fixtures are XHTML I wrote by
+  hand to match the structure.
+
+## Tests
 
 ```bash
-~/.local/bin/safari-anki en
+python3 tests/test_dict_format.py
 ```
 
-## Default Anki field mapping
+Only the formatter is covered - it's the one part that doesn't need a Mac with
+the dictionaries installed.
 
-The default configuration targets this note type:
-
-```text
-Refold Sentence Miner: Word Only
-```
-
-with fields:
-
-```text
-Word
-Definitions 1
-Definitions 2
-Example Sentence
-Sentence Translation
-```
-
-The mapping is:
-
-| Anki field | Value |
-| --- | --- |
-| `Word` | selected Safari word |
-| `Definitions 1` | formatted dictionary entry |
-| `Definitions 2` | empty |
-| `Example Sentence` | surrounding Safari text |
-| `Sentence Translation` | empty |
-
-Deck names and the note type are configurable in `~/.config/safari-anki/config.json`.
-
-## Configuration
-
-Example:
-
-```json
-{
-  "anki": {
-    "url": "http://127.0.0.1:8765",
-    "model": "Refold Sentence Miner: Word Only"
-  },
-  "profiles": {
-    "it": {
-      "deck": "ITA",
-      "dictionary": "Italian - English"
-    },
-    "en": {
-      "deck": "EN",
-      "dictionary": "English"
-    }
-  }
-}
-```
-
-To add another language later, add a profile and create another Shortcut that calls it. Formatter support may need to be added if that dictionary uses a different XHTML schema.
-
-## Troubleshooting
-
-Run:
-
-```bash
-~/.local/bin/safari-anki-doctor
-```
-
-It checks:
-
-- AnkiConnect connectivity;
-- configured decks;
-- note model and required fields;
-- configured macOS dictionaries.
-
-If a dictionary is missing, enable/download it in the macOS Dictionary settings first.
-
-## Limitations
-
-- The Safari JavaScript currently captures the selected word and the text of its immediate parent element. On many reading sites this is the complete sentence; on some sites it may be a full paragraph.
-- DictionaryServices rich-record APIs used here are undocumented.
-- XHTML structures differ between dictionaries. Italian–English and English formatters are implemented explicitly.
-
-## Uninstall
-
-```bash
-./uninstall.sh
-```
-
-By default this keeps your config file. Remove it manually if you no longer need it:
-
-```bash
-rm -rf ~/.config/safari-anki
-```
-
-## License
-
-MIT
+MIT.
