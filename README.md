@@ -96,5 +96,3 @@ python3 tests/test_dict_format.py
 
 Only the formatter is covered - it's the one part that doesn't need a Mac with
 the dictionaries installed.
-
-MIT.
