@@ -1,0 +1,296 @@
+/* Mining note type
+   Light/dark follow Anki's own night mode (.nightMode on desktop,
+   .night_mode on older AnkiMobile). Accent colour follows the deck name:
+   ITA… = green, EN… = blue, anything else = violet. */
+
+.card {
+  --bg: #faf9f6;
+  --ink: #1c1c1e;
+  --ink-2: #5d5f66;
+  --ink-3: #9a9ca3;
+  --rule: #e6e3dc;
+  --chip: #f0eee8;
+
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+
+  margin: 0;
+  padding: 0 0 64px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 18px;
+  line-height: 1.5;
+  text-align: left;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+.card.nightMode,
+.card.night_mode,
+.nightMode .card,
+.night_mode .card {
+  --bg: #17171a;
+  --ink: #ececef;
+  --ink-2: #a9abb3;
+  --ink-3: #6f717a;
+  --rule: #2b2b31;
+  --chip: #232328;
+}
+
+/* ---------- accent per deck ---------- */
+
+.mc {
+  --accent: #6a58d3;
+  --accent-soft: rgba(106, 88, 211, 0.16);
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+.mc[data-deck^="ITA"] { --accent: #1d8656; --accent-soft: rgba(29, 134, 86, 0.15); }
+.mc[data-deck^="EN"]  { --accent: #2a66d6; --accent-soft: rgba(42, 102, 214, 0.14); }
+
+.nightMode .mc, .night_mode .mc { --accent: #a597ff; --accent-soft: rgba(165, 151, 255, 0.18); }
+.nightMode .mc[data-deck^="ITA"], .night_mode .mc[data-deck^="ITA"] { --accent: #4fc98d; --accent-soft: rgba(79, 201, 141, 0.16); }
+.nightMode .mc[data-deck^="EN"],  .night_mode .mc[data-deck^="EN"]  { --accent: #6fa3ff; --accent-soft: rgba(111, 163, 255, 0.17); }
+
+/* ---------- front: the word alone ---------- */
+
+.mc-solo {
+  padding-top: 16vh;
+  font-size: 46px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.mc-front::after {
+  content: "";
+  display: block;
+  width: 28px;
+  height: 3px;
+  margin: 18px auto 0;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* ---------- answer ---------- */
+
+.mc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 14px;
+  color: var(--ink-2);
+  font-size: 16px;
+}
+.mc-meta--center { justify-content: center; }
+.mc-meta:empty { display: none; }
+
+.mc-pos {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Italian verb form under the sentence: "ha tentato → passato prossimo · …" */
+.mc-form {
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.mc-divider {
+  height: 1px;
+  margin: 26px 0 22px;
+  border: 0;
+  background: var(--rule);
+}
+
+.mc-def {
+  padding-left: 14px;
+  border-left: 3px solid var(--accent);
+  font-size: 19px;
+  line-height: 1.5;
+}
+.mc-def ol { margin: 0; padding-left: 1.15em; }
+.mc-def li + li { margin-top: 4px; }
+.mc-def i { color: var(--ink-2); }
+
+.mc-context {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 22px;
+}
+.mc-context .mc-sentence { flex: 1; }
+
+.mc-sentence {
+  font-family: var(--serif);
+  font-size: 26px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.mc-sentence--small { font-size: 21px; color: var(--ink); }
+
+.mc-sentence b,
+.mc-sentence strong {
+  font-weight: 600;
+  color: var(--accent);
+  background: linear-gradient(to top, var(--accent-soft) 0.42em, transparent 0.42em);
+  border-radius: 2px;
+}
+
+.mc-translation {
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 16px;
+}
+.mc-translation > div { margin-top: 6px; font-style: italic; }
+
+.mc-picture { margin-top: 22px; }
+.mc-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 46vh;
+  object-fit: cover;
+  border-radius: 12px;
+}
+/* Listening front: video screenshots usually contain the subtitle, which is
+   the answer. Show only the top part of the frame. */
+.mc-picture--dim img {
+  aspect-ratio: 16 / 6.6;
+  object-fit: cover;
+  object-position: center top;
+  filter: saturate(0.85);
+}
+
+.mc-notes {
+  margin-top: 20px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--chip);
+  font-size: 16px;
+}
+
+.mc-source {
+  margin-top: 26px;
+  color: var(--ink-3);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mc-source a { color: inherit; }
+
+/* ---------- collapsible bits ---------- */
+
+.mc details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.mc details > summary::-webkit-details-marker { display: none; }
+.mc details > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+.mc details[open] > summary::before { transform: rotate(45deg); }
+
+.mc-dict {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+.mc-dict-body {
+  margin-top: 12px;
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.mc-dict-body b { color: var(--ink); }
+.mc-dict-body details > summary { text-transform: none; letter-spacing: 0; font-size: 14px; }
+.mc-dict-body .yomitan-glossary ol { padding-left: 1.3em; }
+.mc-dict-body .yomitan-glossary li { margin: 4px 0; }
+.mc-dict-body a { color: var(--accent); }
+
+/* ---------- audio buttons (Anki's replay button) ---------- */
+
+.mc .replay-button { display: inline-flex; vertical-align: middle; }
+.mc .replay-button svg { width: 34px; height: 34px; }
+.mc .replay-button svg circle { fill: var(--accent-soft); stroke: none; }
+.mc .replay-button svg path { fill: var(--accent); }
+.mc-sentence-audio .replay-button svg { width: 30px; height: 30px; }
+
+/* ---------- production / listening ---------- */
+
+.mc-label {
+  padding-top: 10vh;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.mc-def--prompt { margin-top: 18px; }
+.mc-production .mc-sentence { margin-top: 22px; }
+.mc-production .mc-head { justify-content: center; }
+
+.mc-blank {
+  display: inline-block;
+  padding: 0 0.1em;
+  border-bottom: 2px solid var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+  text-align: left;
+}
+
+.mc-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mc-word {
+  font-size: 34px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.mc-listen-audio { margin: 20px 0 8px; text-align: center; }
+.mc-listen-audio .replay-button svg { width: 64px; height: 64px; }
+.mc-listening .mc-sentence { margin-top: 16px; }
+
+/* ---------- phones ---------- */
+
+@media (max-width: 480px) {
+  .card { font-size: 17px; }
+  .mc { padding: 0 18px; }
+  .mc-solo { padding-top: 12vh; font-size: 40px; }
+  .mc-sentence { font-size: 23px; }
+  .mc-sentence--small { font-size: 19px; }
+  .mc-def { font-size: 18px; }
+  .mc-word { font-size: 30px; }
+}

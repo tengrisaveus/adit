@@ -1,0 +1,51 @@
+<div class="mc mc-production" data-deck="{{Deck}}">
+  <div class="mc-label">Hangi kelime?</div>
+{{#Definition}}
+  <div class="mc-def mc-def--prompt">{{Definition}}</div>
+{{/Definition}}
+
+  <hr id="answer" class="mc-divider">
+
+  <div class="mc-head">
+    <span class="mc-word">{{Word}}</span>
+{{#WordAudio}}
+    <span class="mc-word-audio">{{WordAudio}}</span>
+{{/WordAudio}}
+  </div>
+  <div class="mc-meta">
+{{#PartOfSpeech}}
+    <span class="mc-pos">{{PartOfSpeech}}</span>
+{{/PartOfSpeech}}
+  </div>
+
+{{#Sentence}}
+  <div class="mc-sentence mc-sentence--small" data-word="{{text:Word}}">{{Sentence}}</div>
+{{/Sentence}}
+{{#Form}}
+  <div class="mc-form">{{Form}}</div>
+{{/Form}}
+{{#SentenceAudio}}
+  <div class="mc-sentence-audio">{{SentenceAudio}}</div>
+{{/SentenceAudio}}
+
+{{#Picture}}
+  <div class="mc-picture">{{Picture}}</div>
+{{/Picture}}
+
+{{#Notes}}
+  <div class="mc-notes">{{Notes}}</div>
+{{/Notes}}
+
+{{#Dictionary}}
+  <details class="mc-dict">
+    <summary>Sözlük</summary>
+    <div class="mc-dict-body">{{Dictionary}}</div>
+  </details>
+{{/Dictionary}}
+
+{{#Source}}
+  <div class="mc-source">{{Source}}</div>
+{{/Source}}
+</div>
+
+<script>/*MARK_JS*/</script>

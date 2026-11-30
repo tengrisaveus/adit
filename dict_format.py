@@ -216,7 +216,7 @@ def render_english(entry):
     return "".join(out)
 
 
-def format_xhtml(profile, xhtml_bytes):
+def find_entry(xhtml_bytes):
     root = ET.fromstring(xhtml_bytes)
     entry = next(
         (element for element in root.iter() if element.tag.endswith("entry")),
@@ -225,6 +225,11 @@ def format_xhtml(profile, xhtml_bytes):
 
     if entry is None:
         raise ValueError("Dictionary entry not found")
+    return entry
+
+
+def format_xhtml(profile, xhtml_bytes):
+    entry = find_entry(xhtml_bytes)
 
     if profile == "it":
         return render_italian(entry)
@@ -232,3 +237,93 @@ def format_xhtml(profile, xhtml_bytes):
         return render_english(entry)
 
     raise ValueError(f"No formatter for profile: {profile}")
+
+
+# ---------------------------------------------------------------------------
+# Short fields for the card: headword, pronunciation, part of speech, the
+# first few senses, one example. The full entry still goes to Dictionary.
+
+D_TITLE = "{http://www.apple.com/DTDs/DictionaryService-1.0.rng}title"
+LETTERS = r"[^\W\d_]"
+
+
+def translation_groups(sense):
+    """Italian-English sense -> [(indication, context, [translations])].
+    Same walk as render_italian()."""
+    found = []
+    for child in list(sense):
+        if has_class(child, "trg"):
+            groups = [child]
+        elif has_class(child, "trgg"):
+            groups = [x for x in child.iter() if x is not child and has_class(x, "trg")]
+        else:
+            continue
+        for group in groups:
+            found.append((
+                text_of(first_with_class(group, "ind")),
+                text_of(first_with_class(group, "co")),
+                unique([text_of(x) for x in group.iter() if has_class(x, "trans")]),
+            ))
+    return found
+
+
+def as_list(items):
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    return "<ol>" + "".join(f"<li>{x}</li>" for x in items) + "</ol>"
+
+
+def bold_whole_word(markup):
+    """'he <b>frown</b>ed' -> 'he <b>frowned</b>'"""
+    return re.sub(rf"({LETTERS}*)<b>([^<]*)</b>({LETTERS}*)", r"<b>\1\2\3</b>", markup)
+
+
+def summarize(profile, xhtml_bytes, limit=3):
+    entry = find_entry(xhtml_bytes)
+    headword = clean(entry.attrib.get(D_TITLE, "")) or text_of(first_with_class(entry, "hw"))
+    pronunciation = text_of(first_with_class(entry, "ph"))
+    senses, examples = [], []
+
+    if profile == "it":
+        part_of_speech = text_of(first_with_class(entry, "ps"))
+        seen = set()
+        for sense in [e for e in entry.iter() if has_class(e, "semb")]:
+            if len(senses) == limit:
+                break
+            lines = []
+            for indication, _, translations in translation_groups(sense):
+                key = " ".join(translations).lower()
+                # "(organizzare) to coordinate" then "to coordinate" again:
+                # the second adds nothing to a short definition.
+                if translations and key not in seen:
+                    seen.add(key)
+                    line = html.escape(" ".join(translations), quote=False)
+                    if indication:
+                        line = f"<i>{html.escape(indication, quote=False)}</i> {line}"
+                    lines.append(line)
+            if lines:
+                senses.append("; ".join(lines))
+        examples = [text_of(first_with_class(e, "ex")) for e in entry.iter() if has_class(e, "exg")]
+    elif profile == "en":
+        part_of_speech = text_of(first_with_class(entry, "pos"))
+        group = first_with_class(entry, "sg")
+        if group is not None:
+            for sense in group.iter():
+                definition = text_of(first_with_class(sense, "df")) if has_class(sense, "msDict") else ""
+                escaped = html.escape(definition, quote=False)
+                if definition and len(senses) < limit and escaped not in senses:
+                    senses.append(escaped)
+            examples = [text_of(first_with_class(e, "ex")) for e in group.iter() if has_class(e, "eg")]
+    else:
+        raise ValueError(f"No formatter for profile: {profile}")
+
+    example = next((x for x in examples if x), "")
+    return {
+        "headword": headword,
+        "pronunciation": f"/{pronunciation}/" if pronunciation else "",
+        "part_of_speech": part_of_speech,
+        "definition": as_list(senses),
+        "example": bold_whole_word(highlight_word(example, headword)) if example else "",
+    }

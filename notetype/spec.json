@@ -1,0 +1,45 @@
+{
+  "model": "Refold Sentence Miner: Word Only",
+  "renameFields": {
+    "Example Sentence": "Sentence",
+    "Definitions 1": "Dictionary",
+    "Definitions 2": "Definition",
+    "Sentence Translation": "SentenceTranslation",
+    "Pronunciation": "Form"
+  },
+  "fields": [
+    {"name": "Word", "description": "Sözlük hali (lemma), küçük harfle"},
+    {"name": "Sentence", "description": "Bağlam cümlesi; hedef kelime <b> ile işaretli"},
+    {"name": "Form", "description": "İtalyanca fiil çekimi: ha tentato → passato prossimo · 3ª persona singolare"},
+    {"name": "Definition", "description": "Kısa tanım: 1–3 anlam"},
+    {"name": "PartOfSpeech", "description": "noun, transitive verb …"},
+    {"name": "Picture", "description": "Videodan ekran görüntüsü"},
+    {"name": "SentenceAudio", "description": "Cümlenin sesi ([sound:…])"},
+    {"name": "WordAudio", "description": "Kelimenin sesi ([sound:…])"},
+    {"name": "SentenceTranslation", "description": "İsteğe bağlı; kartta dokununca açılır"},
+    {"name": "Notes", "description": "Kendi notun, çağrışım"},
+    {"name": "Dictionary", "description": "Tam sözlük maddesi (kartta katlanır)"},
+    {"name": "Source", "description": "URL ya da video adı + zaman"},
+    {"name": "MakeProduction", "description": "Bir şey yazarsan (ör. y) üretim kartı oluşur"},
+    {"name": "MakeListening", "description": "Bir şey yazarsan ve SentenceAudio doluysa dinleme kartı oluşur"}
+  ],
+  "templates": [
+    {
+      "name": "Recognition",
+      "renameFrom": "Refold Sentence Miner: Word Only Card",
+      "front": "recognition_front.html",
+      "back": "recognition_back.html"
+    },
+    {
+      "name": "Production",
+      "front": "production_front.html",
+      "back": "production_back.html"
+    },
+    {
+      "name": "Listening",
+      "front": "listening_front.html",
+      "back": "listening_back.html"
+    }
+  ],
+  "css": "style.css"
+}

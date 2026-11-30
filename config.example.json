@@ -4,7 +4,17 @@
     "model": "Refold Sentence Miner: Word Only"
   },
   "profiles": {
-    "it": { "deck": "ITA", "dictionary": "Italian - English" },
-    "en": { "deck": "EN", "dictionary": "English" }
-  }
+    "it": {
+      "deck": "ITA",
+      "dictionary": "Italian - English",
+      "fallback_dictionary": "Italian",
+      "dictionary_filter": "id=\"i_"
+    },
+    "en": {
+      "deck": "EN",
+      "dictionary": "English"
+    }
+  },
+  "notify": false,
+  "max_words": 20
 }
