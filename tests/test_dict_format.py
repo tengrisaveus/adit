@@ -13,7 +13,67 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from dict_format import format_xhtml
+from dict_format import bold_whole_word, format_xhtml, summarize
+from safari_anki import bold_selection, shorten, source_link
+
+
+class SummaryTests(unittest.TestCase):
+    def fixture(self, name):
+        return (ROOT / "tests" / "fixtures" / name).read_bytes()
+
+    def test_italian(self):
+        s = summarize("it", self.fixture("italian.xhtml"))
+        self.assertEqual(s["headword"], "provare")
+        self.assertEqual(s["pronunciation"], "/proˈvare/")
+        self.assertEqual(s["part_of_speech"], "verb")
+        self.assertEqual(s["definition"], "<i>(tentare)</i> to try")
+        self.assertEqual(s["example"], "<b>provare</b> ancora")
+
+    def test_english(self):
+        s = summarize("en", self.fixture("english.xhtml"))
+        self.assertEqual(s["headword"], "sample")
+        self.assertEqual(s["part_of_speech"], "noun")
+        self.assertEqual(s["definition"], "<ol><li>a small example used for testing</li>"
+                                          "<li>a representative portion</li></ol>")
+        self.assertEqual(s["example"], "this is a <b>sample</b>")
+
+    def test_repeated_sense_is_dropped(self):
+        xhtml = self.fixture("italian.xhtml").replace(
+            b'<span class="exg">',
+            b'</span><span class="semb"><span class="sn">2</span>'
+            b'<span class="trg"><span class="trans">to try</span></span>'
+            b'<span class="trg"><span class="trans">to feel</span></span>'
+            b'<span class="exg">', 1)
+        s = summarize("it", xhtml)
+        self.assertEqual(s["definition"], "<ol><li><i>(tentare)</i> to try</li><li>to feel</li></ol>")
+
+    def test_bold_whole_word(self):
+        self.assertEqual(bold_whole_word("he <b>frown</b>ed"), "he <b>frowned</b>")
+
+    def test_bold_selection(self):
+        self.assertEqual(bold_selection("Tom & the other one", "other"),
+                         "Tom &amp; the <b>other</b> one")
+        # whole words only: "art" must not match inside "start"
+        self.assertEqual(bold_selection("start the art", "art"), "start the <b>art</b>")
+
+    def test_shorten_keeps_clause(self):
+        long = ("Ultimamente però si sono accumulati diversi segnali che mi mettono in "
+                "allarme, e sinceramente non so più cosa pensare di tutta questa situazione.")
+        self.assertEqual(shorten(long, "segnali", 15),
+                         "Ultimamente però si sono accumulati diversi segnali che mi mettono in allarme …")
+        self.assertEqual(shorten("Short one with a word.", "word", 15), "Short one with a word.")
+
+    def test_shorten_window_without_commas(self):
+        words = " ".join(f"w{i}" for i in range(40)) + " target " + " ".join(f"x{i}" for i in range(40))
+        out = shorten(words, "target", 12)
+        self.assertIn("target", out)
+        self.assertTrue(out.startswith("… ") and out.endswith(" …"))
+        self.assertEqual(len(out.split()), 14)  # 12 words + two ellipses
+
+    def test_source_link(self):
+        self.assertEqual(source_link("https://x.it/a?b=1&c=2", "Titolo"),
+                         '<a href="https://x.it/a?b=1&amp;c=2">Titolo</a>')
+        self.assertEqual(source_link("data:text/html,hi", "x"), "")
 
 
 class FormatterTests(unittest.TestCase):

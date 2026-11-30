@@ -1,38 +1,119 @@
 #!/usr/bin/env python3
 """Selected word in Safari -> Apple Dictionary -> Anki note.
 
-Input comes from the Safari Shortcut on stdin as "word\x1fsurrounding text".
-Everything is printed on stdout so the Shortcut can show it in a notification.
+The selection is read from Safari's front tab by running safari-selection.js
+through Apple Events (osascript). That works on every site, unlike the
+Shortcuts "Run JavaScript on Active Safari Tab" action, which fails on pages
+that forbid eval (YouTube, Reddit, ...). If stdin already carries
+"word\x1fsentence[\x1furl\x1ftitle\x1fproblem]" from that action, it is used
+as is. Everything is printed on stdout so the Shortcut can show it in a
+notification.
+
+    safari_anki.py it              add a note
+    safari_anki.py it --dry-run    print the note instead of adding it
+    safari_anki.py --check         check decks, note type and dictionaries
 """
 
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
-from dict_format import format_xhtml
+from dict_format import format_xhtml, summarize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(HERE, "config.json")
-HELPER = os.path.join(HERE, "dict_record")
+# The Adit app runs this script from its bundle and points these elsewhere.
+CONFIG_PATH = os.environ.get("ADIT_CONFIG") or os.path.join(HERE, "config.json")
+HELPER = os.environ.get("ADIT_HELPER") or os.path.join(HERE, "dict_record")
+SELECTION_JS = os.path.join(HERE, "safari-selection.js")
 
-FIELDS = ["Word", "Definitions 1", "Definitions 2",
-          "Example Sentence", "Sentence Translation"]
+# Runs the page script inline (no eval, so Trusted Types / CSP pages work)
+# and hands back whatever it passed to completion().
+JXA = """
+function run(argv) {
+    var safari = Application("Safari");
+    if (!safari.running() || safari.windows.length === 0) return "\\u0000no-window";
+    return safari.doJavaScript(argv[0], { in: safari.windows[0].currentTab }) || "";
+}
+"""
+
+# The note type was reorganised (see Anki-new-design); both layouts work.
+NEW_FIELDS = ["Word", "Sentence", "Definition", "PartOfSpeech",
+              "Dictionary", "Source"]
+# Filled when the note type has it (Italian verb form, see italian_forms.py).
+OPTIONAL_FIELDS = ["Form"]
+OLD_FIELDS = ["Word", "Definitions 1", "Definitions 2",
+              "Example Sentence", "Sentence Translation"]
+LETTER = r"[^\W\d_]"
+
+
+# config.json "notify": true shows the result as a macOS notification, for
+# Shortcuts that have no Show Notification action of their own.
+NOTIFY = False
+# config.json "max_words": longer sentences are cut to the clause around the word.
+MAX_WORDS = 20
+
+# One line per run, last 50 kept: when the Shortcut is started from Safari's
+# Services menu nothing is visible, so this is the only way to see what
+# happened there.
+LOG_PATH = os.environ.get("ADIT_LOG") or os.path.expanduser("~/.local/state/safari-anki/runs.log")
+RUN = {"input": "-", "notify": "-"}
+
+
+def log_run(message):
+    try:
+        import datetime
+        parent = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getppid())],
+                                capture_output=True, timeout=2).stdout.decode().strip()
+        line = " | ".join([
+            datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            " ".join(sys.argv[1:]),
+            "parent=" + os.path.basename(parent),
+            "input=" + RUN["input"],
+            "result=" + message,
+            "notify=" + RUN["notify"],
+        ])
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        lines = []
+        if os.path.exists(LOG_PATH):
+            with open(LOG_PATH, encoding="utf-8") as f:
+                lines = f.read().splitlines()[-49:]
+        with open(LOG_PATH, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines + [line]) + "\n")
+    except Exception:
+        pass
 
 
 def out(message):
     print(message)
+    if NOTIFY:
+        try:
+            shown = subprocess.run(["osascript",
+                                    "-e", "on run argv",
+                                    "-e", 'display notification (item 1 of argv) with title "Anki"',
+                                    "-e", "end run", message],
+                                   capture_output=True, timeout=5)
+            RUN["notify"] = f"rc{shown.returncode} {clean(shown.stderr.decode('utf-8', 'replace'))[:120]}".strip()
+        except Exception as error:
+            RUN["notify"] = f"failed {error}"
+    log_run(message)
     sys.exit(0)
 
 
 def load_config():
+    global NOTIFY, MAX_WORDS
     if not os.path.exists(CONFIG_PATH):
         out("No config.json - copy config.example.json to config.json and edit it.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
-        return json.load(f)
+        config = json.load(f)
+    NOTIFY = bool(config.get("notify"))
+    MAX_WORDS = int(config.get("max_words", MAX_WORDS))
+    return config
 
 
 def anki(url, action, **params):
@@ -60,6 +141,136 @@ def run_helper(*args):
     return result.stdout.decode("utf-8", "replace")
 
 
+LOOKUP_ORDER = []  # [(dictionary, formatter)] of the current profile, set by lookup()
+
+
+def lookup_quiet(word):
+    """Same dictionaries as the last lookup(), but returns None instead of
+    exiting. -> (xhtml bytes, formatter)"""
+    for name, formatter in LOOKUP_ORDER:
+        result = subprocess.run([HELPER, name, word], capture_output=True)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout, formatter
+    return None
+
+
+def lookup(profile_name, profile, word):
+    """-> (xhtml bytes, formatter profile, tag or None).
+
+    Tries the profile's dictionary, then its "fallback_dictionary" (for
+    Italian: the monolingual Italian dictionary, which has words the
+    Italian-English one lacks, e.g. "sfracassare"). Monolingual entries have
+    the same layout as the English dictionary, so they use that formatter."""
+    found = resolve(profile_name, profile, word)
+    if found:
+        return found
+    tried = [name for name, _ in LOOKUP_ORDER]
+    out(f"No dictionary entry for {word} ({', '.join(tried)})")
+
+
+def resolve(profile_name, profile, word):
+    """lookup() that returns None instead of exiting."""
+    if not os.path.exists(HELPER):
+        out("dict_record is not built - run `make` in the project folder.")
+    order = ((profile["dictionary"], profile_name, None),
+             (profile.get("fallback_dictionary"), "en", "monolingual"))
+    LOOKUP_ORDER[:] = [(name, formatter) for name, formatter, _ in order if name]
+    for index, (name, formatter, tag) in enumerate(order):
+        if not name:
+            continue
+        # "dictionary_filter": only the Italian side of Italian - English.
+        extra = [profile["dictionary_filter"]] if index == 0 and profile.get("dictionary_filter") else []
+        result = subprocess.run([HELPER, name, word, *extra], capture_output=True)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout, formatter, tag
+    return None
+
+
+WIKTIONARY_POS = {"n": "noun", "v": "verb", "adj": "adjective", "adv": "adverb",
+                  "prep_phrase": "prepositional phrase", "prep-phrase": "prepositional phrase",
+                  "phrase": "phrase", "intj": "interjection", "prep": "preposition",
+                  "conj": "conjunction", "pron": "pronoun", "proverb": "proverb"}
+
+
+def bold_any(sentence, *candidates):
+    """Bold the first candidate that occurs in the sentence."""
+    for candidate in candidates:
+        marked = bold_selection(sentence, candidate)
+        if "<b>" in marked:
+            return marked
+    return html.escape(sentence)
+
+
+def wiktionary_note(term, surface, sentence, url, title):
+    """Note from the Wiktionary data, for phrases ("ogni tanto", "all'epoca")
+    and words the Apple dictionaries lack."""
+    from italian_forms import Forms, analyse
+    forms = Forms()
+    entries = forms.glosses(term)
+    if not entries:
+        return None
+    pos, glosses = entries[0]
+    short = [html.escape(g, quote=False) for g in glosses[:3]]
+    definition = short[0] if len(short) == 1 else "<ol>" + "".join(f"<li>{g}</li>" for g in short) + "</ol>"
+    dictionary = "".join(
+        f"<div><i>{html.escape(WIKTIONARY_POS.get(p, p))}</i><ol>"
+        + "".join(f"<li>{html.escape(g, quote=False)}</li>" for g in gs) + "</ol></div>"
+        for p, gs in entries)
+    # A phrase ("fare a meno") has no single verb form; a word does.
+    form = "" if (" " in term or "'" in term) else analyse(surface, sentence, term, forms)["text"]
+    return {
+        "Word": term,
+        "Sentence": bold_any(shorten(sentence, surface, MAX_WORDS), term, surface) if sentence else "",
+        "Form": html.escape(form, quote=False),
+        "Definition": definition,
+        "PartOfSpeech": WIKTIONARY_POS.get(pos, pos),
+        "Dictionary": dictionary,
+        "Source": source_link(url, title),
+    }, ["safari", "wiktionary"]
+
+
+def entry_for(profile_name, profile, term, surface, sentence, url, title):
+    """(fields, tags) for one lookup term, or None. Italian phrases and elided
+    tokens ("all'epoca") come from Wiktionary; single words from Apple's
+    dictionaries first, then Wiktionary (e.g. "astenia")."""
+    italian = profile_name == "it"
+    if italian and (" " in term or "'" in term):
+        return wiktionary_note(term, surface, sentence, url, title)
+    found = resolve(profile_name, profile, term)
+    if found:
+        xhtml, formatter, tag = found
+        # "dell'astenia" looked up as "astenia": bold and analyse that part.
+        word = term if term != surface.lower() and term in surface.lower() else surface
+        return build_note(profile_name, word, sentence, url, title, xhtml, formatter, tag)
+    if italian:
+        return wiktionary_note(term, surface, sentence, url, title)
+    return None
+
+
+def candidate_entries(profile_name, profile, word, sentence, url, title):
+    """Every reading worth showing in the popup, phrase first."""
+    if profile_name == "it":
+        from italian_forms import candidate_terms
+        terms = candidate_terms(word, sentence)
+    else:
+        terms = [word]
+    entries, seen = [], set()
+    for term in terms:
+        found = entry_for(profile_name, profile, term, word, sentence, url, title)
+        if found and found[0]["Word"].lower() not in seen:
+            seen.add(found[0]["Word"].lower())
+            entries.append({"term": term, "fields": found[0], "tags": found[1]})
+    return entries
+
+
+def layout(fields):
+    if all(f in fields for f in NEW_FIELDS):
+        return "new"
+    if all(f in fields for f in OLD_FIELDS):
+        return "old"
+    return None
+
+
 def check(config):
     problems = 0
     url = config["anki"]["url"]
@@ -74,12 +285,12 @@ def check(config):
 
     print("anki    ok")
 
-    missing = [f for f in FIELDS if f not in fields]
-    if missing:
-        print(f"model   FAIL  {config['anki']['model']} is missing {missing}")
-        problems += 1
+    kind = layout(fields)
+    if kind:
+        print(f"model   ok    {config['anki']['model']} ({kind} fields)")
     else:
-        print(f"model   ok    {config['anki']['model']}")
+        print(f"model   FAIL  {config['anki']['model']} needs {NEW_FIELDS}")
+        problems += 1
 
     available = dictionaries()
     for name, profile in config["profiles"].items():
@@ -99,13 +310,204 @@ def check(config):
     return 1 if problems else 0
 
 
+def clean(text):
+    text = re.sub("[​‌‍⁠﻿]", "", text or "")  # zero-width
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def read_stdin(wait=1.0):
+    """Whatever a previous Shortcut action passed in, or "".
+
+    Started from the Services menu with no input, Shortcuts can leave stdin
+    open without ever writing or closing it, and a plain read() then hangs
+    forever with no notification. So only read if something arrives soon."""
+    import select
+    if sys.stdin is None or sys.stdin.isatty():
+        return ""
+    try:
+        ready, _, _ = select.select([sys.stdin], [], [], wait)
+    except (OSError, ValueError):
+        return ""
+    if not ready:
+        RUN["input"] = "stdin:open-no-data"
+        return ""
+    return sys.stdin.buffer.read().decode("utf-8", "replace")
+
+
+def read_safari_selection():
+    with open(SELECTION_JS, encoding="utf-8") as f:
+        page_script = f.read()
+    wrapped = ("(function () { var __result = '';"
+               " var completion = function (value) { __result = String(value); };\n"
+               + page_script +
+               "\nreturn __result; })()")
+    try:
+        result = subprocess.run(["osascript", "-l", "JavaScript", "-e", JXA, wrapped],
+                                capture_output=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        out("Safari did not answer.")
+    error = result.stderr.decode("utf-8", "replace")
+    if result.returncode != 0:
+        if "-1743" in error or "Not authorized" in error:
+            out("Allow Shortcuts to control Safari: System Settings > Privacy & Security > Automation.")
+        if "Allow JavaScript from Apple Events" in error:
+            out("Turn on Safari > Settings > Developer > Allow JavaScript from Apple Events.")
+        out("Could not read Safari: " + clean(error)[:120])
+    data = result.stdout.decode("utf-8", "replace").rstrip("\n")
+    if data == "\x00no-window":
+        out("Safari has no open window.")
+    return data
+
+
+CLAUSE_BREAK = re.compile(r"(?<=[,;:)\]»”])\s+|\s+(?=[(\[«“])|\s+[–—]\s+|\s+-\s+")
+
+
+def shorten(sentence, word, max_words=20):
+    """Cut a long sentence down to the part around word.
+
+    First split at clause punctuation (, ; : dashes brackets quotes) and keep
+    the clause holding the word, adding neighbouring clauses while it stays
+    within max_words. If that clause alone is too long, keep a window of
+    max_words around the word. Cut ends get an ellipsis."""
+    if not max_words or len([w for w in sentence.split() if w != "…"]) <= max_words:
+        return sentence
+    pattern = re.compile(rf"(?<!{LETTER}){re.escape(word)}(?!{LETTER})", re.IGNORECASE)
+    hit = pattern.search(sentence)
+    if not hit:
+        return sentence
+
+    clauses, start = [], 0
+    for brk in CLAUSE_BREAK.finditer(sentence):
+        clauses.append((start, brk.start()))
+        start = brk.end()
+    clauses.append((start, len(sentence)))
+    at = next(i for i, (s, e) in enumerate(clauses) if s <= hit.start() < e or i == len(clauses) - 1)
+
+    count = lambda i: len(sentence[clauses[i][0]:clauses[i][1]].split())
+    lo = hi = at
+    total = count(at)
+    while total <= max_words:
+        grown = False
+        for side in ("after", "before"):
+            if side == "after" and hi + 1 < len(clauses) and total + count(hi + 1) <= max_words:
+                hi += 1; total += count(hi); grown = True
+            elif side == "before" and lo > 0 and total + count(lo - 1) <= max_words:
+                lo -= 1; total += count(lo); grown = True
+        if not grown:
+            break
+
+    if total <= max_words:
+        s, e = clauses[lo][0], clauses[hi][1]
+    else:
+        # one long clause: a window of words around the target
+        spans = [m.span() for m in re.finditer(r"\S+", sentence)]
+        w = next(i for i, (a, b) in enumerate(spans) if a <= hit.start() < b)
+        first = max(0, min(w - max_words // 3, len(spans) - max_words))
+        s, e = spans[first][0], spans[min(len(spans), first + max_words) - 1][1]
+
+    part = sentence[s:e].strip().rstrip(",;:–—-").strip()
+    if s > 0:
+        part = "… " + part
+    if e < len(sentence.rstrip()):
+        part = part + " …"
+    return part
+
+
+def bold_selection(sentence, word):
+    """Escape the sentence and wrap the selected word in <b>."""
+    escaped = html.escape(sentence, quote=False)
+    target = html.escape(word, quote=False)
+    pattern = re.compile(rf"(?<!{LETTER}){re.escape(target)}(?!{LETTER})", re.IGNORECASE)
+    marked, count = pattern.subn(lambda m: f"<b>{m.group(0)}</b>", escaped, count=1)
+    return marked if count else escaped
+
+
+def source_link(url, title):
+    if not url.startswith(("http://", "https://")):
+        return ""
+    label = clean(title) or urllib.parse.urlparse(url).netloc
+    return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
+
+
+def build_note(profile_name, word, sentence, url, title, xhtml, formatter=None, tag=None):
+    formatter = formatter or profile_name
+    try:
+        dictionary = format_xhtml(formatter, xhtml)
+        summary = summarize(formatter, xhtml)
+    except Exception as error:
+        # Dictionaries use slightly different XHTML per language; if a new one
+        # shows up here the formatter needs a branch for it.
+        out(f"Could not parse the dictionary entry: {error}")
+
+    tags = ["safari"] + ([tag] if tag else [])
+    headword = summary["headword"] or word
+
+    form = ""
+    if profile_name == "it":
+        try:
+            from italian_forms import analyse
+            found = analyse(word, sentence, headword)
+        except Exception:
+            found = {"text": "", "lemma": headword, "compound": False}
+        form = found["text"]
+        # "ha tentato": the dictionary answered with the adjective "tentato";
+        # in a compound tense the card should be about the verb "tentare".
+        if found["compound"] and found["lemma"] and found["lemma"] != headword.lower():
+            verb = lookup_quiet(found["lemma"])
+            if verb:
+                xhtml_verb, formatter_verb = verb
+                try:
+                    dictionary = format_xhtml(formatter_verb, xhtml_verb)
+                    summary = summarize(formatter_verb, xhtml_verb)
+                    headword = summary["headword"] or found["lemma"]
+                except Exception:
+                    pass
+    # The old JS often returned only the word itself as the "sentence".
+    if sentence and clean(sentence).lower() != word.lower():
+        sentence_html = bold_selection(shorten(sentence, word, MAX_WORDS), word)
+    else:
+        sentence_html = summary["example"]
+        if sentence_html:
+            tags.append("dict-sentence")
+
+    return {
+        "Word": headword,
+        "Sentence": sentence_html,
+        "Form": html.escape(form, quote=False),
+        "Definition": summary["definition"],
+        "PartOfSpeech": summary["part_of_speech"],
+        "Dictionary": dictionary,
+        "Source": source_link(url, title),
+    }, tags
+
+
+def as_old_fields(fields):
+    return {
+        "Word": fields["Word"],
+        "Definitions 1": fields["Dictionary"],
+        "Definitions 2": "",
+        "Example Sentence": fields["Sentence"],
+        "Sentence Translation": "",
+    }
+
+
 def main():
-    if len(sys.argv) != 2:
-        print("usage: safari_anki.py <profile>|--check", file=sys.stderr)
+    args = [a for a in sys.argv[1:] if a not in ("--dry-run", "--json", "--entries")]
+    # --entries (with --json): print every reading of the word for the popup.
+    want_entries = "--entries" in sys.argv[1:]
+    dry_run = "--dry-run" in sys.argv[1:]
+    # --json: the subtitle reader sends {"word", "sentence", "source",
+    # "picture", "audio"} (media as file paths) instead of reading Safari.
+    from_json = "--json" in sys.argv[1:]
+    if len(args) != 1:
+        print("usage: safari_anki.py <profile> [--dry-run] [--json] | --check", file=sys.stderr)
         return 2
 
     config = load_config()
-    argument = sys.argv[1]
+    argument = args[0]
+    global NOTIFY
+    if dry_run:  # previews (the popup dictionary) must not post notifications
+        NOTIFY = False
 
     if argument == "--check":
         return check(config)
@@ -114,40 +516,99 @@ def main():
     if not profile:
         out(f"Unknown profile: {argument}")
 
-    data = sys.stdin.buffer.read().decode("utf-8")
-    word, _, sentence = data.partition("\x1f")
-    word, sentence = word.strip(), sentence.strip()
+    extra = {}
+    if from_json:
+        extra = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+        data = "\x1f".join([extra.get("word", ""), extra.get("sentence", ""), "", ""])
+        RUN["input"] = "json"
+    else:
+        data = read_stdin()
+    if RUN["input"] == "-":
+        RUN["input"] = f"stdin:{len(data)}b"
+    if "\x1f" not in data:
+        # Nothing from a JavaScript action (or just the Shortcut's own input,
+        # e.g. the page): ask Safari directly.
+        data = read_safari_selection()
+        RUN["input"] += f",safari:{len(data)}b"
+    word, sentence, url, title, problem = (data.split("\x1f") + ["", "", "", ""])[:5]
+    word, sentence, url, problem = clean(word), clean(sentence), url.strip(), clean(problem)
     if not word:
         out("Nothing selected in Safari.")
+    # The JS fell back to the old sentence logic; say so in the notification.
+    note_on_js = f" (JS: {problem})" if problem else ""
 
-    xhtml = run_helper(profile["dictionary"], word)
-    try:
-        definition = format_xhtml(argument, xhtml.encode("utf-8"))
-    except Exception as error:
-        # Dictionaries use slightly different XHTML per language; if a new one
-        # shows up here the formatter needs a branch for it.
-        out(f"Could not parse the dictionary entry: {error}")
+    if want_entries:
+        NOTIFY = False
+        entries = candidate_entries(argument, profile, word, sentence, url, title)
+        for entry in entries:
+            entry["fields"]["Source"] = html.escape(extra.get("source", ""), quote=False)
+        if not entries:
+            out(f"No dictionary entry for {word}")
+        print(json.dumps({"entries": entries}, ensure_ascii=False))
+        return 0
 
-    response = anki(config["anki"]["url"], "addNote", note={
+    # Which term to look up: the popup says which entry was chosen; otherwise
+    # the word, and for Italian also the part after an elision ("dell'astenia").
+    if extra.get("term"):
+        terms = [extra["term"]]
+    elif argument == "it":
+        from italian_forms import candidate_terms
+        terms = candidate_terms(word)
+    else:
+        terms = [word]
+    built = None
+    for term in terms:
+        built = entry_for(argument, profile, term, word, sentence, url, title)
+        if built:
+            break
+    if not built:
+        out(f"No dictionary entry for {word}")
+    fields, tags = built
+    if from_json:
+        tags = ["ocr" if t == "safari" else t for t in tags]
+        fields["Source"] = html.escape(extra.get("source", ""), quote=False)
+
+    if dry_run:
+        print(json.dumps({"fields": fields, "tags": tags}, ensure_ascii=False, indent=2))
+        return 0
+
+    url_anki = config["anki"]["url"]
+    model_fields = anki(url_anki, "modelFieldNames",
+                        modelName=config["anki"]["model"]).get("result") or []
+    kind = layout(model_fields)
+    if kind is None:
+        out(f"Note type {config['anki']['model']} is missing fields - run --check.")
+    if kind == "old":
+        fields = as_old_fields(fields)
+    else:
+        fields = {k: v for k, v in fields.items() if k in NEW_FIELDS or k in model_fields}
+
+    # Screenshot and sentence audio from the subtitle reader.
+    for key, field, wrap in (("picture", "Picture", '<img src="{}">'),
+                             ("audio", "SentenceAudio", "[sound:{}]")):
+        path = extra.get(key)
+        if path and os.path.exists(path) and field in model_fields:
+            stored = anki(url_anki, "storeMediaFile",
+                          filename=os.path.basename(path), path=path).get("result")
+            if stored:
+                fields[field] = wrap.format(html.escape(stored))
+
+    response = anki(url_anki, "addNote", note={
         "deckName": profile["deck"],
         "modelName": config["anki"]["model"],
-        "fields": {
-            "Word": html.escape(word),
-            "Definitions 1": definition,
-            "Definitions 2": "",
-            "Example Sentence": html.escape(sentence),
-            "Sentence Translation": "",
-        },
+        "fields": fields,
+        "tags": tags,
         "options": {"allowDuplicate": False},
     })
 
     error = response.get("error")
     if error and "duplicate" in error.lower():
-        out(f"Already in {profile['deck']}: {word}")
+        out(f"Already in {profile['deck']}: {fields['Word']}")
     if error:
         out(f"Anki: {error}")
 
-    out(f"Added to {profile['deck']}: {word}")
+    added = fields["Word"] if fields["Word"].lower() == word.lower() else f"{fields['Word']} ({word})"
+    out(f"Added to {profile['deck']}: {added}{note_on_js}")
 
 
 if __name__ == "__main__":
@@ -155,3 +616,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except urllib.error.URLError:
         out("Anki is not running (or AnkiConnect is off).")
+    except Exception as error:
+        out(f"safari-anki failed: {type(error).__name__}: {error}")

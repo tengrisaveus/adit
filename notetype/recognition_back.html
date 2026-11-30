@@ -1,0 +1,57 @@
+{{FrontSide}}
+
+<div class="mc mc-answer" data-deck="{{Deck}}">
+  <div class="mc-meta mc-meta--center">
+{{#WordAudio}}
+    <span class="mc-word-audio">{{WordAudio}}</span>
+{{/WordAudio}}
+{{#PartOfSpeech}}
+    <span class="mc-pos">{{PartOfSpeech}}</span>
+{{/PartOfSpeech}}
+  </div>
+
+  <hr id="answer" class="mc-divider">
+
+{{#Definition}}
+  <div class="mc-def">{{Definition}}</div>
+{{/Definition}}
+
+{{#Sentence}}
+  <div class="mc-context">
+    <div class="mc-sentence mc-sentence--small" data-word="{{text:Word}}">{{Sentence}}</div>
+{{#SentenceAudio}}
+    <div class="mc-sentence-audio">{{SentenceAudio}}</div>
+{{/SentenceAudio}}
+  </div>
+{{/Sentence}}
+{{#Form}}
+  <div class="mc-form">{{Form}}</div>
+{{/Form}}
+{{#SentenceTranslation}}
+  <details class="mc-translation">
+    <summary>Çeviri</summary>
+    <div>{{SentenceTranslation}}</div>
+  </details>
+{{/SentenceTranslation}}
+
+{{#Picture}}
+  <div class="mc-picture">{{Picture}}</div>
+{{/Picture}}
+
+{{#Notes}}
+  <div class="mc-notes">{{Notes}}</div>
+{{/Notes}}
+
+{{#Dictionary}}
+  <details class="mc-dict"{{^Definition}} open{{/Definition}}>
+    <summary>Sözlük</summary>
+    <div class="mc-dict-body">{{Dictionary}}</div>
+  </details>
+{{/Dictionary}}
+
+{{#Source}}
+  <div class="mc-source">{{Source}}</div>
+{{/Source}}
+</div>
+
+<script>/*MARK_JS*/</script>

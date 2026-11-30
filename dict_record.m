@@ -70,8 +70,10 @@ int main(int argc, const char *argv[]) {
             return 0;
         }
 
-        if (argc != 3) {
-            fprintf(stderr, "Usage: dict_record <dictionary-short-name> <word>\n");
+        if (argc != 3 && argc != 4) {
+            fprintf(stderr, "Usage: dict_record <dictionary-short-name> <word> [required-text]\n");
+            fprintf(stderr, "       required-text: only records whose XHTML contains it,\n");
+            fprintf(stderr, "       e.g. 'id=\"i_' for the Italian side of Italian - English\n");
             fprintf(stderr, "       dict_record --list\n");
             free(values);
             CFRelease(dictionaries);
@@ -113,9 +115,32 @@ int main(int argc, const char *argv[]) {
             return 1;
         }
 
-        CFTypeRef chosenRecord = NULL;
+        // Bilingual dictionaries hold both directions: "fare" is also the
+        // English noun. With a required text, skip records without it.
+        NSString *required = argc == 4 ? [NSString stringWithUTF8String:argv[3]] : nil;
+        NSMutableArray *usable = [NSMutableArray array];
         for (CFIndex i = 0; i < CFArrayGetCount(records); i++) {
             CFTypeRef record = CFArrayGetValueAtIndex(records, i);
+            if (required) {
+                CFStringRef xhtml = copyData(record, 0);
+                BOOL keep = xhtml && [(__bridge NSString *)xhtml containsString:required];
+                if (xhtml) CFRelease(xhtml);
+                if (!keep) continue;
+            }
+            [usable addObject:(__bridge id)record];
+        }
+        if (usable.count == 0) {
+            fprintf(stderr, "No dictionary entry found for: %s\n", word.UTF8String);
+            CFRelease(records);
+            free(values);
+            CFRelease(dictionaries);
+            dlclose(handle);
+            return 1;
+        }
+
+        CFTypeRef chosenRecord = NULL;
+        for (id candidate in usable) {
+            CFTypeRef record = (__bridge CFTypeRef)candidate;
             CFStringRef headwordRef = getHeadword(record);
             if (!headwordRef) continue;
 
@@ -127,7 +152,7 @@ int main(int argc, const char *argv[]) {
         }
 
         if (!chosenRecord) {
-            chosenRecord = CFArrayGetValueAtIndex(records, 0);
+            chosenRecord = (__bridge CFTypeRef)usable[0];
         }
 
         CFStringRef data = copyData(chosenRecord, 0);

@@ -1,0 +1,27 @@
+ADIT — ekrandaki kelimeleri sözlükte aç, tek tıkla Anki'ye ekle
+================================================================
+
+KURULUM
+1. Adit'i "Applications" klasörüne sürükle.
+2. İlk açılış: Adit Apple'a kayıtlı bir geliştirici imzası taşımıyor, bu
+   yüzden macOS ilk seferde açmayı reddeder. Bir kez şunu yap:
+     Applications'ta Adit'e sağ tıkla → Aç → açılan pencerede tekrar "Aç".
+   (Olmazsa: Sistem Ayarları → Gizlilik ve Güvenlik → en altta
+   "Adit engellendi" yanındaki "Yine de Aç".)
+3. Adit menü çubuğunda bir maden girişi simgesi olarak çalışır ve
+   "Adit Kurulum" penceresini açar. Oradaki her satırı tamamla:
+     - Python 3           → "Yükle" (Apple'ın Komut Satırı Araçları)
+     - Anki + AnkiConnect → Anki'yi indir, sonra eklenti kodu 2055492159
+     - macOS sözlükleri    → Sözlük uygulaması → Ayarlar'da
+                             "Italian - English", "Italian", "English" işaretle
+     - Wiktionary verisi   → "İndir ve hazırla" (~25 MB, 1–2 dakika)
+     - Not tipi ve desteler→ "Oluştur" (Anki açıkken)
+     - Ekran kaydı izni    → "İzin ver", sonra Adit'i kapatıp yeniden aç
+
+KULLANIM
+- Fareyi ekrandaki bir kelimenin üstüne getir (altyazı, Safari, PDF…),
+  ⌃⌘D'ye bas: sözlük penceresi açılır. "+" ile o girdiyi Anki'ye ekle.
+- Safari'de bir kelime seç: ⌃⌘I (İtalyanca) / ⌃⌘E (İngilizce) doğrudan ekler.
+- Kısayollar, görsel boyutu, desteler: menü çubuğu simgesi → Ayarlar…
+
+Ayarlar ve veriler: ~/Library/Application Support/Adit

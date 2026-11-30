@@ -1,0 +1,44 @@
+<div class="mc mc-listening" data-deck="{{Deck}}">
+  <div class="mc-label">Dinle</div>
+  <div class="mc-listen-audio">{{SentenceAudio}}</div>
+
+  <div class="mc-sentence" data-word="{{text:Word}}">{{Sentence}}</div>
+{{#Form}}
+  <div class="mc-form">{{Form}}</div>
+{{/Form}}
+{{#SentenceTranslation}}
+  <details class="mc-translation">
+    <summary>Çeviri</summary>
+    <div>{{SentenceTranslation}}</div>
+  </details>
+{{/SentenceTranslation}}
+
+  <hr id="answer" class="mc-divider">
+
+  <div class="mc-head">
+    <span class="mc-word">{{Word}}</span>
+{{#WordAudio}}
+    <span class="mc-word-audio">{{WordAudio}}</span>
+{{/WordAudio}}
+  </div>
+{{#Definition}}
+  <div class="mc-def">{{Definition}}</div>
+{{/Definition}}
+
+{{#Picture}}
+  <div class="mc-picture">{{Picture}}</div>
+{{/Picture}}
+
+{{#Dictionary}}
+  <details class="mc-dict">
+    <summary>Sözlük</summary>
+    <div class="mc-dict-body">{{Dictionary}}</div>
+  </details>
+{{/Dictionary}}
+
+{{#Source}}
+  <div class="mc-source">{{Source}}</div>
+{{/Source}}
+</div>
+
+<script>/*MARK_JS*/</script>
