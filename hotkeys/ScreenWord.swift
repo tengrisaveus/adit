@@ -67,15 +67,14 @@ enum ScreenWord {
         let pointer = CGPoint(x: (local.x - strip.minX) / strip.width,
                               y: 1 - (local.y - strip.minY) / strip.height)
         guard let (word, sentence) = recognize(image, at: pointer) else { throw Failure.nothing }
-        let fixed = Settings.shared.language
-        return Hit(word: word, sentence: sentence,
-                   profile: fixed == "auto" ? language(of: sentence) : fixed, picture: picture)
+        let profile = Settings.shared.pair(for: sentence)?.id ?? language(of: sentence)
+        return Hit(word: word, sentence: sentence, profile: profile, picture: picture)
     }
 
-    private static func recognize(_ image: CGImage, at pointer: CGPoint) -> (String, String)? {
+    static func recognize(_ image: CGImage, at pointer: CGPoint) -> (String, String)? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["it-IT", "en-US"]
+        request.recognitionLanguages = recognitionLanguages(request)
         request.usesLanguageCorrection = true
         try? VNImageRequestHandler(cgImage: image).perform([request])
         let lines = (request.results ?? []).compactMap { obs -> (VNRecognizedText, CGRect)? in
@@ -106,13 +105,53 @@ enum ScreenWord {
 
         // Sentence: the word's line plus lines directly above/below it
         // (two-line subtitles), top to bottom.
-        let anchor = lines[best.line].1
-        let block = lines.filter { _, box in
-            abs(box.midY - anchor.midY) <= anchor.height * 2.6
-                && box.maxX > anchor.minX - 0.1 && box.minX < anchor.maxX + 0.1
+        // Visual rows: Vision may split one line into pieces (left to right)
+        // or read a piece twice. Pieces overlapping vertically form a row.
+        let anchorBox = lines[best.line].1
+        var rows: [(text: String, box: CGRect, hasWord: Bool)] = []
+        let pieces = lines.enumerated().filter { _, line in
+            line.1.maxX > anchorBox.minX - 0.02 && line.1.minX < anchorBox.maxX + 0.02  // not a sidebar
         }
-        let sentence = block.sorted { $0.1.midY > $1.1.midY }.map { $0.0.string }.joined(separator: " ")
+        for (index, piece) in pieces.sorted(by: { $0.element.1.minX < $1.element.1.minX }) {
+            let (text, box) = (piece.0.string, piece.1)
+            if let r = rows.firstIndex(where: { row in
+                let overlap = min(row.box.maxY, box.maxY) - max(row.box.minY, box.minY)
+                return overlap > min(row.box.height, box.height) * 0.5
+            }) {
+                if rows[r].text.contains(text) { rows[r].hasWord = rows[r].hasWord || index == best.line; continue }
+                if text.contains(rows[r].text) { rows[r].text = text } else { rows[r].text += " " + text }
+                rows[r].box = rows[r].box.union(box)
+                rows[r].hasWord = rows[r].hasWord || index == best.line
+            } else {
+                rows.append((text, box, index == best.line))
+            }
+        }
+        // Top to bottom, grown one row at a time while the gap stays
+        // line-sized, so a paragraph break (a bigger gap) ends it.
+        rows.sort { $0.box.midY > $1.box.midY }
+        guard let at = rows.firstIndex(where: \.hasWord) else { return nil }
+        let height = rows[at].box.height
+        func close(_ upper: CGRect, _ lower: CGRect) -> Bool {
+            upper.minY - lower.maxY < height * 0.9 && abs(upper.height - lower.height) < height * 0.5
+        }
+        var top = at, bottom = at
+        while top > 0, at - top < 2, close(rows[top - 1].box, rows[top].box) { top -= 1 }
+        while bottom < rows.count - 1, bottom - at < 2, close(rows[bottom].box, rows[bottom + 1].box) { bottom += 1 }
+        var sentence = rows[top...bottom].map(\.text).joined(separator: " ")
+        // Italian "Io" read as "lo": a sentence never starts with lowercase "lo".
+        if Settings.shared.pairs.contains(where: { $0.source == "it" }) {
+            sentence = sentence.replacingOccurrences(of: #"(^|[.!?]\s+)lo\b"#, with: "$1Io", options: .regularExpression)
+        }
         return (best.word, sentence)
+    }
+
+    /// Vision languages for the configured pairs' source languages (Italian
+    /// and English when none of them is supported).
+    private static func recognitionLanguages(_ request: VNRecognizeTextRequest) -> [String] {
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        let sources = Settings.shared.pairs.map(\.source)
+        let wanted = sources.compactMap { code in supported.first { $0.hasPrefix(code) } }
+        return wanted.isEmpty ? ["it-IT", "en-US"] : Array(NSOrderedSet(array: wanted)) as! [String]
     }
 
     private static func language(of text: String) -> String {

@@ -27,6 +27,9 @@ int main(int argc, const char *argv[]) {
             (DictionaryGetShortNameFn)dlsym(handle, "DCSDictionaryGetShortName");
         DictionaryGetNameFn getName =
             (DictionaryGetNameFn)dlsym(handle, "DCSDictionaryGetName");
+        // Optional: the dictionary's identifier (com.apple.dictionary.…).
+        DictionaryGetNameFn getIdentifier =
+            (DictionaryGetNameFn)dlsym(handle, "DCSDictionaryGetIdentifier");
         CopyRecordsFn copyRecords =
             (CopyRecordsFn)dlsym(handle, "DCSCopyRecordsForSearchString");
         RecordCopyDataFn copyData =
@@ -61,7 +64,9 @@ int main(int argc, const char *argv[]) {
 
                 NSString *shortName = (__bridge NSString *)shortNameRef;
                 NSString *name = nameRef ? (__bridge NSString *)nameRef : @"";
-                printf("%s\t%s\n", shortName.UTF8String, name.UTF8String);
+                CFStringRef identifierRef = getIdentifier ? getIdentifier(dictionary) : NULL;
+                NSString *identifier = identifierRef ? (__bridge NSString *)identifierRef : @"";
+                printf("%s\t%s\t%s\n", shortName.UTF8String, name.UTF8String, identifier.UTF8String);
             }
 
             free(values);
@@ -71,7 +76,7 @@ int main(int argc, const char *argv[]) {
         }
 
         if (argc != 3 && argc != 4) {
-            fprintf(stderr, "Usage: dict_record <dictionary-short-name> <word> [required-text]\n");
+            fprintf(stderr, "Usage: dict_record <dictionary-short-name-or-identifier> <word> [required-text]\n");
             fprintf(stderr, "       required-text: only records whose XHTML contains it,\n");
             fprintf(stderr, "       e.g. 'id=\"i_' for the Italian side of Italian - English\n");
             fprintf(stderr, "       dict_record --list\n");
@@ -91,7 +96,9 @@ int main(int argc, const char *argv[]) {
             if (!shortNameRef) continue;
 
             NSString *shortName = (__bridge NSString *)shortNameRef;
-            if ([shortName isEqualToString:wantedDictionary]) {
+            CFStringRef identifierRef = getIdentifier ? getIdentifier(dictionary) : NULL;
+            if ([shortName isEqualToString:wantedDictionary] ||
+                (identifierRef && [(__bridge NSString *)identifierRef isEqualToString:wantedDictionary])) {
                 selected = dictionary;
                 break;
             }

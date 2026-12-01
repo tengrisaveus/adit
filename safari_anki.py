@@ -20,6 +20,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -105,14 +107,73 @@ def out(message):
     sys.exit(0)
 
 
+# Optional card audio, spoken by a macOS voice: config.json "audio":
+# {"word": true, "sentence": true}. Off when missing.
+AUDIO = {}
+
+# Novelty and robotic voices; a natural one of the language is picked instead.
+ODD_VOICES = ("Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News",
+              "Jester", "Organ", "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox", "Fred",
+              "Junior", "Kathy", "Ralph", "Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko",
+              "Sandy", "Shelley")
+
+
+def voice_for(language):
+    """The best installed macOS voice for a language code ("it"), or None."""
+    try:
+        listing = subprocess.run(["/usr/bin/say", "-v", "?"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    voices = []
+    for line in listing.splitlines():
+        match = re.match(r"^(.+?)\s+([a-z]{2,3})_[A-Za-z0-9]+\s+#", line)
+        if match and match.group(2) == language:
+            voices.append(match.group(1).strip())
+    if not voices:
+        return None
+
+    def rank(name):
+        if "Premium" in name:
+            return 0
+        if "Enhanced" in name:
+            return 1
+        if name.split(" (")[0] in ODD_VOICES:
+            return 4
+        return 2 if name != "Samantha" else 1.5
+    return sorted(voices, key=rank)[0]
+
+
+def speak(text, language, name):
+    """An .m4a file of `text` read aloud, or None (no voice, or it failed)."""
+    text = clean(re.sub(r"<[^>]+>", "", html.unescape(text or "")))
+    voice = voice_for(language) if text else None
+    if not voice:
+        return None
+    folder = tempfile.gettempdir()
+    aiff = os.path.join(folder, name + ".aiff")
+    m4a = os.path.join(folder, name + ".m4a")
+    try:
+        subprocess.run(["/usr/bin/say", "-v", voice, "-o", aiff, text], check=True, timeout=60,
+                       capture_output=True)
+        subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", aiff, m4a], check=True,
+                       timeout=60, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        if os.path.exists(aiff):
+            os.remove(aiff)
+    return m4a if os.path.exists(m4a) else None
+
+
 def load_config():
-    global NOTIFY, MAX_WORDS
+    global NOTIFY, MAX_WORDS, AUDIO
     if not os.path.exists(CONFIG_PATH):
         out("No config.json - copy config.example.json to config.json and edit it.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = json.load(f)
     NOTIFY = bool(config.get("notify"))
     MAX_WORDS = int(config.get("max_words", MAX_WORDS))
+    AUDIO = config.get("audio") or {}
     return config
 
 
@@ -128,8 +189,15 @@ def anki(url, action, **params):
 
 
 def dictionaries():
-    return [line.split("\t", 1)[0]
-            for line in run_helper("--list").splitlines() if "\t" in line]
+    """Short names and identifiers of the dictionaries switched on in Dictionary.app."""
+    names = []
+    for line in run_helper("--list").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            names.append(parts[0])
+            if len(parts) >= 3 and parts[2]:
+                names.append(parts[2])
+    return names
 
 
 def run_helper(*args):
@@ -168,19 +236,70 @@ def lookup(profile_name, profile, word):
     out(f"No dictionary entry for {word} ({', '.join(tried)})")
 
 
-def resolve(profile_name, profile, word):
-    """lookup() that returns None instead of exiting."""
+APPLE_FORMATS = {"bilingual": "it", "monolingual": "en"}
+
+
+def settings_of(profile_name, profile):
+    """A profile in one shape, whether old ("it", "en") or a language pair
+    ("it-en", "en-tr" with "source", "target", "apple", "wiktionary").
+
+    apple / wiktionary choose the sources: both on is the full behaviour
+    (Apple's entry for a word, Wiktionary for phrases, verb forms and words
+    Apple lacks); one of them alone uses only that source."""
+    source = profile.get("source") or profile_name.split("-")[0]
+    target = profile.get("target") or (profile_name.split("-")[1] if "-" in profile_name else "en")
+    if profile_name in ("it", "en"):
+        default_format = "bilingual" if profile_name == "it" else "monolingual"
+    else:
+        default_format = "bilingual" if source != target else "monolingual"
+    return {
+        "source": source,
+        "target": target,
+        "apple": bool(profile.get("apple", True) and profile.get("dictionary")),
+        "wiktionary": bool(profile.get("wiktionary", True)),
+        "format": APPLE_FORMATS.get(profile.get("apple_format", default_format), "it"),
+        "fallback_format": APPLE_FORMATS.get(profile.get("fallback_format", "monolingual"), "en"),
+    }
+
+
+_FORMS = {}
+
+
+def forms_for(profile_name, profile):
+    """The Wiktionary index of this pair, or None (off, or not downloaded)."""
+    pair = settings_of(profile_name, profile)
+    if not pair["wiktionary"]:
+        return None
+    key = (pair["source"], pair["target"])
+    if key not in _FORMS:
+        from italian_forms import Forms, db_path
+        forms = Forms(db_path(*key), pair["source"])
+        _FORMS[key] = forms if forms.db is not None else None
+    return _FORMS[key]
+
+
+def resolve(profile_name, profile, word, which=("primary", "fallback")):
+    """lookup() that returns None instead of exiting. which: the bilingual
+    ("primary") and/or the monolingual ("fallback") dictionary."""
     if not os.path.exists(HELPER):
         out("dict_record is not built - run `make` in the project folder.")
-    order = ((profile["dictionary"], profile_name, None),
-             (profile.get("fallback_dictionary"), "en", "monolingual"))
+    pair = settings_of(profile_name, profile)
+    if not pair["apple"]:
+        LOOKUP_ORDER[:] = []
+        return None
+    order = ((profile["dictionary"], pair["format"], None),
+             (profile.get("fallback_dictionary"), pair["fallback_format"], "monolingual"))
     LOOKUP_ORDER[:] = [(name, formatter) for name, formatter, _ in order if name]
     for index, (name, formatter, tag) in enumerate(order):
-        if not name:
+        if not name or ("primary", "fallback")[index] not in which:
             continue
         # "dictionary_filter": only the Italian side of Italian - English.
         extra = [profile["dictionary_filter"]] if index == 0 and profile.get("dictionary_filter") else []
         result = subprocess.run([HELPER, name, word, *extra], capture_output=True)
+        if extra and result.returncode != 0 and profile.get("filter_guessed"):
+            # A direction filter guessed for a dictionary we have not seen may
+            # be wrong; an unfiltered entry beats none.
+            result = subprocess.run([HELPER, name, word], capture_output=True)
         if result.returncode == 0 and result.stdout.strip():
             return result.stdout, formatter, tag
     return None
@@ -201,12 +320,19 @@ def bold_any(sentence, *candidates):
     return html.escape(sentence)
 
 
-def wiktionary_note(term, surface, sentence, url, title):
-    """Note from the Wiktionary data, for phrases ("ogni tanto", "all'epoca")
-    and words the Apple dictionaries lack."""
-    from italian_forms import Forms, analyse
-    forms = Forms()
+def wiktionary_note(forms, term, surface, sentence, url, title):
+    """Note from the Wiktionary data, for phrases ("ogni tanto", "all'epoca"),
+    words the Apple dictionaries lack, and everything when Apple is off."""
+    from italian_forms import analyse
+    if forms is None:
+        return None
     entries = forms.glosses(term)
+    if not entries and " " not in term:
+        # An inflected word ("fanno"): its lemma's entry.
+        for lemma, _ in forms.lookup(term):
+            if forms.glosses(lemma):
+                term, entries = lemma, forms.glosses(lemma)
+                break
     if not entries:
         return None
     pos, glosses = entries[0]
@@ -229,29 +355,48 @@ def wiktionary_note(term, surface, sentence, url, title):
     }, ["safari", "wiktionary"]
 
 
-def entry_for(profile_name, profile, term, surface, sentence, url, title):
-    """(fields, tags) for one lookup term, or None. Italian phrases and elided
-    tokens ("all'epoca") come from Wiktionary; single words from Apple's
-    dictionaries first, then Wiktionary (e.g. "astenia")."""
-    italian = profile_name == "it"
-    if italian and (" " in term or "'" in term):
-        return wiktionary_note(term, surface, sentence, url, title)
-    found = resolve(profile_name, profile, term)
+XREF = re.compile(r'class="xr(?:\s[^"]*)?"[^>]*>(?:<[^>]+>)*([^<]+)')  # the target, not "xrg" ("see")
+
+
+def entry_for(profile_name, profile, term, surface, sentence, url, title, follow=True):
+    """(fields, tags) for one lookup term, or None. Phrases and elided tokens
+    ("all'epoca") come from Wiktionary; single words from Apple's dictionary
+    first, then Wiktionary (e.g. "astenia") — each only if switched on."""
+    forms = forms_for(profile_name, profile)
+    if forms is not None and (" " in term or "'" in term):
+        return wiktionary_note(forms, term, surface, sentence, url, title)
+    # Bilingual dictionary, then Wiktionary (definitions in the target
+    # language), then the monolingual dictionary of the source language.
+    found = resolve(profile_name, profile, term, ("primary",))
+    if not found:
+        wiktionary = wiktionary_note(forms, term, surface, sentence, url, title)
+        if wiktionary:
+            return wiktionary
+        found = resolve(profile_name, profile, term, ("fallback",))
     if found:
         xhtml, formatter, tag = found
         # "dell'astenia" looked up as "astenia": bold and analyse that part.
         word = term if term != surface.lower() and term in surface.lower() else surface
-        return build_note(profile_name, word, sentence, url, title, xhtml, formatter, tag)
-    if italian:
-        return wiktionary_note(term, surface, sentence, url, title)
-    return None
+        built = build_note(profile_name, word, sentence, url, title, xhtml, formatter, tag, forms)
+        if built[0]["Definition"]:
+            return built
+        # A stub that only points elsewhere ("ran: see run"): follow it once.
+        target = XREF.search(xhtml.decode("utf-8", "replace"))
+        if follow and target and target.group(1).strip().lower() != term.lower():
+            followed = entry_for(profile_name, profile, target.group(1).strip(), surface,
+                                 sentence, url, title, follow=False)
+            if followed and followed[0]["Definition"]:
+                return followed
+        return wiktionary_note(forms, term, surface, sentence, url, title) or built
+    return wiktionary_note(forms, term, surface, sentence, url, title)
 
 
 def candidate_entries(profile_name, profile, word, sentence, url, title):
     """Every reading worth showing in the popup, phrase first."""
-    if profile_name == "it":
+    forms = forms_for(profile_name, profile)
+    if forms is not None:
         from italian_forms import candidate_terms
-        terms = candidate_terms(word, sentence)
+        terms = candidate_terms(word, sentence, forms)
     else:
         terms = [word]
     entries, seen = [], set()
@@ -300,7 +445,9 @@ def check(config):
             print(f"deck    FAIL  {name} -> {profile['deck']} does not exist")
             problems += 1
 
-        if profile["dictionary"] in available:
+        if not profile.get("dictionary") or profile.get("apple") is False:
+            print(f"dict    --    {name} -> Apple off, Wiktionary only")
+        elif profile["dictionary"] in available:
             print(f"dict    ok    {name} -> {profile['dictionary']}")
         else:
             print(f"dict    FAIL  {name} -> {profile['dictionary']} not enabled")
@@ -362,6 +509,41 @@ def read_safari_selection():
 CLAUSE_BREAK = re.compile(r"(?<=[,;:)\]»”])\s+|\s+(?=[(\[«“])|\s+[–—]\s+|\s+-\s+")
 
 
+# After . ! ? any next word starts a sentence (screen text reads "Io" as
+# "lo"); after … only a capital does ("Era tardi… e poi").
+SENTENCE_END = re.compile(
+    r"(?<=[.!?])[\"'»”’)\]]*\s+(?=\S)"
+    r"|(?<=…)[\"'»”’)\]]*\s+(?=[\"'«“¿¡(\[—–-]?\s*[A-ZÀ-ÖØ-ÞĀ-ſ0-9])")
+
+
+ABBREVIATIONS = {
+    "mr", "mrs", "ms", "dr", "st", "prof", "sr", "jr", "vs", "etc", "e.g", "i.e", "no", "vol", "fig",
+    "sig", "sigg", "sig.ra", "dott", "dott.ssa", "avv", "ing", "arch", "prof.ssa", "ecc", "pag", "cfr", "es",
+    "hr", "frau", "herr", "bzw", "z.b", "usw", "ca", "nr", "mme", "mlle", "m", "env", "p.ex", "sra", "srta",
+    "av", "dra", "ud", "uds", "vd", "bkz", "vb", "yy", "doç", "alb", "yrd",
+}
+
+
+def own_sentence(text, word):
+    """Only the sentence of text that holds word (OCR and page blocks often
+    hold several)."""
+    pattern = re.compile(rf"(?<!{LETTER}){re.escape(word)}(?!{LETTER})", re.IGNORECASE)
+    hit = pattern.search(text)
+    if not hit:
+        return text
+    start, end = 0, len(text)
+    for brk in SENTENCE_END.finditer(text):
+        before = re.search(r"(\S+)\.$", text[:brk.start()].rstrip("\"'»”’)]"))
+        if before and (before.group(1).lower().strip("(") in ABBREVIATIONS or len(before.group(1)) == 1):
+            continue  # "dott. Rossi", "Mr. Smith", "J. Smith"
+        if brk.end() <= hit.start():
+            start = brk.end()
+        elif brk.start() >= hit.end():
+            end = brk.start()
+            break
+    return text[start:end].strip()
+
+
 def shorten(sentence, word, max_words=20):
     """Cut a long sentence down to the part around word.
 
@@ -369,6 +551,7 @@ def shorten(sentence, word, max_words=20):
     the clause holding the word, adding neighbouring clauses while it stays
     within max_words. If that clause alone is too long, keep a window of
     max_words around the word. Cut ends get an ellipsis."""
+    sentence = own_sentence(sentence, word)
     if not max_words or len([w for w in sentence.split() if w != "…"]) <= max_words:
         return sentence
     pattern = re.compile(rf"(?<!{LETTER}){re.escape(word)}(?!{LETTER})", re.IGNORECASE)
@@ -429,7 +612,7 @@ def source_link(url, title):
     return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
 
 
-def build_note(profile_name, word, sentence, url, title, xhtml, formatter=None, tag=None):
+def build_note(profile_name, word, sentence, url, title, xhtml, formatter=None, tag=None, forms=None):
     formatter = formatter or profile_name
     try:
         dictionary = format_xhtml(formatter, xhtml)
@@ -443,10 +626,10 @@ def build_note(profile_name, word, sentence, url, title, xhtml, formatter=None, 
     headword = summary["headword"] or word
 
     form = ""
-    if profile_name == "it":
+    if forms is not None:
         try:
             from italian_forms import analyse
-            found = analyse(word, sentence, headword)
+            found = analyse(word, sentence, headword, forms)
         except Exception:
             found = {"text": "", "lemma": headword, "compound": False}
         form = found["text"]
@@ -519,7 +702,8 @@ def main():
     extra = {}
     if from_json:
         extra = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
-        data = "\x1f".join([extra.get("word", ""), extra.get("sentence", ""), "", ""])
+        data = "\x1f".join([extra.get("word", ""), extra.get("sentence", ""),
+                            extra.get("url", ""), extra.get("title", "")])
         RUN["input"] = "json"
     else:
         data = read_stdin()
@@ -551,9 +735,9 @@ def main():
     # the word, and for Italian also the part after an elision ("dell'astenia").
     if extra.get("term"):
         terms = [extra["term"]]
-    elif argument == "it":
+    elif forms_for(argument, profile) is not None:
         from italian_forms import candidate_terms
-        terms = candidate_terms(word)
+        terms = candidate_terms(word, "", forms_for(argument, profile))
     else:
         terms = [word]
     built = None
@@ -564,7 +748,7 @@ def main():
     if not built:
         out(f"No dictionary entry for {word}")
     fields, tags = built
-    if from_json:
+    if from_json and not url:
         tags = ["ocr" if t == "safari" else t for t in tags]
         fields["Source"] = html.escape(extra.get("source", ""), quote=False)
 
@@ -592,6 +776,20 @@ def main():
                           filename=os.path.basename(path), path=path).get("result")
             if stored:
                 fields[field] = wrap.format(html.escape(stored))
+
+    # Word and sentence read aloud by a macOS voice, if switched on.
+    language = profile.get("source") or argument.split("-")[0]
+    stamp = f"{int(time.time() * 1000)}"
+    for key, field, text in (("word", "WordAudio", fields.get("Word")),
+                             ("sentence", "SentenceAudio", fields.get("Sentence"))):
+        if AUDIO.get(key) and field in model_fields and not fields.get(field):
+            path = speak(text, language, f"adit-{key}-{stamp}")
+            if path:
+                stored = anki(url_anki, "storeMediaFile",
+                              filename=os.path.basename(path), path=path).get("result")
+                if stored:
+                    fields[field] = f"[sound:{html.escape(stored)}]"
+                os.remove(path)
 
     response = anki(url_anki, "addNote", note={
         "deckName": profile["deck"],

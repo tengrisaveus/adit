@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Popup dictionary: word under the pointer -> every reading of it next to the
 /// pointer (a phrase like "all'epoca" and the word "epoca"), each with its own
@@ -38,7 +39,7 @@ final class Lookup {
             } catch ScreenWord.Failure.permission {
                 await MainActor.run { self.popup.close(); Self.askForScreenRecording() }
             } catch {
-                await MainActor.run { self.popup.showMessage("İmlecin altında kelime bulunamadı.", at: anchor) }
+                await MainActor.run { self.popup.showMessage(T("İmlecin altında kelime bulunamadı.", "No word found under the pointer."), at: anchor) }
             }
         }
     }
@@ -60,7 +61,7 @@ final class Lookup {
                                     sentence: current.hit.sentence, word: current.hit.word, profile: current.profile)
                 } else {
                     self.entries = []
-                    self.popup.showMessage(result.isEmpty ? "Sözlük yanıt vermedi." : result,
+                    self.popup.showMessage(result.isEmpty ? T("Sözlük yanıt vermedi.", "The dictionary did not answer.") : result,
                                            at: nil, word: current.hit.word, profile: current.profile)
                 }
             }
@@ -69,14 +70,15 @@ final class Lookup {
 
     private func switchLanguage() {
         guard let current else { return }
-        self.current = (current.hit, current.profile == "it" ? "en" : "it", current.source)
+        let next = Settings.shared.nextPair(after: current.profile)?.id ?? current.profile
+        self.current = (current.hit, next, current.source)
         popup.showLoading(at: nil, word: current.hit.word)
         preview()
     }
 
     private func add(_ index: Int) {
         guard let current, index < entries.count, let term = entries[index]["term"] as? String else { return }
-        popup.setStatus("Ekleniyor…", entry: index)
+        popup.setStatus(.adding, entry: index)
         work.async {
             var payload = ["word": current.hit.word, "sentence": current.hit.sentence,
                            "source": current.source, "term": term]
@@ -94,8 +96,8 @@ final class Lookup {
             log("lookup add \(current.profile): \(term) -> \(result)")
             DispatchQueue.main.async {
                 let done = result.hasPrefix("Added") || result.hasPrefix("Already")
-                self.popup.setStatus(result.hasPrefix("Added") ? "Eklendi ✓"
-                                     : result.hasPrefix("Already") ? "Zaten var" : result, entry: index)
+                self.popup.setStatus(result.hasPrefix("Added") ? .added
+                                     : result.hasPrefix("Already") ? .already : .failed(result), entry: index)
                 if done { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.popup.close() } }
             }
         }
@@ -112,11 +114,10 @@ final class Lookup {
 
     static func askForScreenRecording() {
         let alert = NSAlert()
-        alert.messageText = "Ekran kaydı izni gerekli"
-        alert.informativeText = "Adit imlecin altındaki kelimeyi ekrandan okuyor. "
-            + "Sistem Ayarları → Gizlilik ve Güvenlik → Ekran ve Sistem Sesi Kaydı'nda Adit'i aç, "
-            + "sonra uygulamayı menüden kapatıp yeniden aç."
-        alert.addButton(withTitle: "Ayarları aç")
+        alert.messageText = T("Ekran kaydı izni gerekli", "Screen Recording permission needed")
+        alert.informativeText = T("Adit imlecin altındaki kelimeyi ekrandan okuyor. Sistem Ayarları → Gizlilik ve Güvenlik → Ekran ve Sistem Sesi Kaydı'nda Adit'i aç, sonra uygulamayı menüden kapatıp yeniden aç.",
+            "Adit reads the word under the pointer from the screen. Turn Adit on in System Settings → Privacy & Security → Screen & System Audio Recording, then quit Adit from its menu and open it again.")
+        alert.addButton(withTitle: T("Ayarları aç", "Open Settings"))
         alert.addButton(withTitle: "Kapat")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn,
@@ -126,26 +127,23 @@ final class Lookup {
     }
 }
 
-/// The popup: borderless, non-activating, next to the pointer. One block per
-/// entry (headword, part of speech, "+", verb form, short definition), the
-/// sentence once at the bottom.
+/// The popup (design: "Sözlük penceresi"): borderless, non-activating, next
+/// to the pointer. One block per entry (headword, part of speech, "+",
+/// numbered senses), the sentence and the language pair once at the bottom.
 final class LookupPopup: NSObject {
     var onAdd: ((Int) -> Void)?
     var onSwitchLanguage: (() -> Void)?
 
     private let panel: NSPanel
-    private let stack = NSStackView()
-    private let languageButton = NSButton(title: "IT", target: nil, action: nil)
-    private var statusLabels: [NSTextField] = []
-    private var addButtons: [NSButton] = []
+    private let model = PopupModel()
     private var anchor = NSPoint.zero
     private var clickMonitor: Any?
-    private let width: CGFloat = 400
+    private var hosting: PopupHostingView<PopupView>!
 
     var isVisible: Bool { panel.isVisible }
 
     override init() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 120),
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: PopupView.width, height: 120),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.level = .popUpMenu
@@ -154,86 +152,47 @@ final class LookupPopup: NSObject {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-
-        let background = NSVisualEffectView()
-        background.material = .popover
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.masksToBounds = true
-
-        languageButton.bezelStyle = .rounded
-        languageButton.controlSize = .small
-        languageButton.target = self
-        languageButton.action = #selector(switchLanguage)
-
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        background.addSubview(stack)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: background.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: background.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: background.bottomAnchor),
-            stack.widthAnchor.constraint(equalToConstant: width),
-        ])
-        panel.contentView = background
+        hosting = PopupHostingView(rootView: PopupView(
+            model: model,
+            add: { [weak self] index in self?.onAdd?(index) },
+            switchLanguage: { [weak self] in self?.onSwitchLanguage?() },
+            resized: { [weak self] in DispatchQueue.main.async { self?.resize() } }))
+        panel.contentView = hosting
     }
 
     func showLoading(at point: NSPoint?, word: String) {
         if let point { anchor = point }
-        rebuild([titleRow(word, pos: "", index: nil), label("Aranıyor…", size: 12, secondary: true)])
+        model.content = .message(word: word, text: T("Aranıyor…", "Looking up…"))
+        present()
     }
 
     func showMessage(_ message: String, at point: NSPoint?, word: String? = nil, profile: String? = nil) {
         if let point { anchor = point }
-        if let profile { languageButton.title = profile.uppercased() }
-        rebuild([titleRow(word ?? "—", pos: "", index: nil), label(message, size: 12, secondary: true)])
+        if let profile { model.pair = Self.pairLabel(profile) }
+        model.content = .message(word: word ?? "—", text: message)
+        present()
+    }
+
+    /// "IT → EN"; clicking it switches to the next language pair.
+    static func pairLabel(_ id: String) -> String {
+        guard let pair = Settings.shared.pairs.first(where: { $0.id == id }) else { return id.uppercased() }
+        return "\(pair.source.uppercased()) → \(pair.target.uppercased())"
     }
 
     func show(entries: [[String: String]], sentence: String, word: String, profile: String) {
-        languageButton.title = profile.uppercased()
-        statusLabels = []
-        addButtons = []
-        var views: [NSView] = []
-        for (index, fields) in entries.enumerated() {
-            if index > 0 { views.append(separator()) }
-            views.append(titleRow(fields["Word"] ?? "", pos: (fields["PartOfSpeech"] ?? "").uppercased(), index: index))
-            let form = Self.plain(fields["Form"] ?? "")
-            if !form.isEmpty { views.append(label(form, size: 12, secondary: true)) }
-            let definition = fields["Definition"] ?? ""
-            if !definition.isEmpty {
-                let text = label("", size: 14, secondary: false)
-                text.attributedStringValue = Self.html(definition, size: 14, color: .labelColor)
-                views.append(text)
-            }
-            let status = label("", size: 11, secondary: true)
-            status.isHidden = true
-            statusLabels.append(status)
-            views.append(status)
-        }
-        views.append(separator())
-        let context = label("", size: 13, secondary: true)
+        model.pair = Self.pairLabel(profile)
         let bold = (entries.first?["Sentence"] ?? "").isEmpty ? sentence : entries.first!["Sentence"]!
-        context.attributedStringValue = Self.html(bold, size: 13, color: .secondaryLabelColor)
-        let bottom = NSStackView(views: [context, NSView(), languageButton])
-        bottom.orientation = .horizontal
-        bottom.alignment = .top
-        bottom.translatesAutoresizingMaskIntoConstraints = false
-        bottom.widthAnchor.constraint(equalToConstant: width - 32).isActive = true
-        views.append(bottom)
-        rebuild(views)
+        model.sentence = bold
+        model.content = .entries(entries.map { fields in
+            PopupEntry(word: fields["Word"] ?? "", pos: Self.plain(fields["PartOfSpeech"] ?? ""),
+                       form: Self.plain(fields["Form"] ?? ""), senses: Self.senses(fields["Definition"] ?? ""))
+        })
+        model.status = [:]
+        present()
     }
 
-    func setStatus(_ text: String, entry: Int) {
-        guard entry < statusLabels.count else { return }
-        statusLabels[entry].stringValue = text
-        statusLabels[entry].isHidden = false
-        if entry < addButtons.count { addButtons[entry].isEnabled = false }
-        resize()
+    func setStatus(_ status: PopupEntry.Status, entry: Int) {
+        model.status[entry] = status
     }
 
     func close() {
@@ -242,53 +201,7 @@ final class LookupPopup: NSObject {
         clickMonitor = nil
     }
 
-    // MARK: building blocks
-
-    private func titleRow(_ word: String, pos: String, index: Int?) -> NSView {
-        let head = NSTextField(labelWithString: word)
-        head.font = .systemFont(ofSize: 21, weight: .semibold)
-        let kind = NSTextField(labelWithString: pos)
-        kind.font = .systemFont(ofSize: 10, weight: .semibold)
-        kind.textColor = .secondaryLabelColor
-        var views: [NSView] = [head, kind, NSView()]
-        if let index {
-            let add = NSButton(title: "", target: self, action: #selector(add(_:)))
-            add.image = NSImage(systemSymbolName: "plus.circle.fill", accessibilityDescription: "Anki'ye ekle")
-            add.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .semibold)
-            add.contentTintColor = .controlAccentColor
-            add.isBordered = false
-            add.toolTip = "Anki'ye ekle"
-            add.tag = index
-            addButtons.append(add)
-            views.append(add)
-        }
-        let row = NSStackView(views: views)
-        row.orientation = .horizontal
-        row.alignment = .firstBaseline
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.widthAnchor.constraint(equalToConstant: width - 32).isActive = true
-        return row
-    }
-
-    private func label(_ text: String, size: CGFloat, secondary: Bool) -> NSTextField {
-        let field = NSTextField(wrappingLabelWithString: text)
-        field.font = .systemFont(ofSize: size)
-        field.textColor = secondary ? .secondaryLabelColor : .labelColor
-        field.preferredMaxLayoutWidth = width - 32
-        return field
-    }
-
-    private func separator() -> NSView {
-        let line = NSBox()
-        line.boxType = .separator
-        line.translatesAutoresizingMaskIntoConstraints = false
-        line.widthAnchor.constraint(equalToConstant: width - 32).isActive = true
-        return line
-    }
-
-    private func rebuild(_ views: [NSView]) {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        views.forEach { stack.addArrangedSubview($0) }
+    private func present() {
         resize()
         if !panel.isVisible {
             panel.orderFrontRegardless()
@@ -299,8 +212,8 @@ final class LookupPopup: NSObject {
     }
 
     private func resize() {
-        stack.layoutSubtreeIfNeeded()
-        let size = stack.fittingSize
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
         let screen = NSScreen.screens.first { NSMouseInRect(anchor, $0.frame, false) } ?? NSScreen.main!
         var origin = NSPoint(x: anchor.x - 24, y: anchor.y - 18 - size.height)
         if origin.y < screen.visibleFrame.minY { origin.y = anchor.y + 18 }  // no room below: above
@@ -308,30 +221,221 @@ final class LookupPopup: NSObject {
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
-    @objc private func add(_ sender: NSButton) { onAdd?(sender.tag) }
-    @objc private func switchLanguage() { onSwitchLanguage?() }
-
     static func plain(_ html: String) -> String {
         html.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&#x27;", with: "’")
+            .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Definition/sentence HTML (<ol>, <i>, <b>) in the popup's font.
-    static func html(_ html: String, size: CGFloat, color: NSColor) -> NSAttributedString {
-        var hex = "#000000"
-        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {  // dark mode aware
-            if let c = color.usingColorSpace(.sRGB) {
-                hex = String(format: "#%02X%02X%02X", Int(c.redComponent * 255),
-                             Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+    /// Definition HTML ("<ol><li><i>(forma)</i> mould British…</li>…</ol>") as senses.
+    static func senses(_ html: String) -> [String] {
+        let items = html.components(separatedBy: "<li>").dropFirst()
+        let parts = items.isEmpty ? [html] : items.map { $0.components(separatedBy: "</li>")[0] }
+        return parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !plain($0).isEmpty }
+    }
+}
+
+/// Clicks reach the popup's buttons without first activating Adit.
+final class PopupHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+struct PopupEntry {
+    enum Status: Equatable { case adding, added, already, failed(String) }
+    let word: String
+    let pos: String
+    let form: String
+    let senses: [String]
+}
+
+final class PopupModel: ObservableObject {
+    enum Content { case message(word: String, text: String), entries([PopupEntry]) }
+    @Published var content = Content.message(word: "", text: "")
+    @Published var sentence = ""
+    @Published var pair = ""
+    @Published var status: [Int: PopupEntry.Status] = [:]
+}
+
+struct PopupView: View {
+    static let width: CGFloat = 360
+    @ObservedObject var model: PopupModel
+    let add: (Int) -> Void
+    let switchLanguage: () -> Void
+    let resized: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            switch model.content {
+            case .message(let word, let text):
+                Text(word).font(.system(size: 26, weight: .semibold)).kerning(-0.5)
+                Text(text).font(.system(size: 13)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .entries(let entries):
+                ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                    if index > 0 { Divider().padding(.vertical, 2) }
+                    entryView(entry, index: index)
+                }
+                footer
             }
         }
-        let page = "<div style=\"font-family:-apple-system;font-size:\(size)px;color:\(hex)\">\(html)</div>"
-        guard let data = page.data(using: .utf8),
-              let text = try? NSMutableAttributedString(
-                data: data, options: [.documentType: NSAttributedString.DocumentType.html,
-                                      .characterEncoding: String.Encoding.utf8.rawValue],
-                documentAttributes: nil) else { return NSAttributedString(string: plain(html)) }
-        while text.string.hasSuffix("\n") { text.deleteCharacters(in: NSRange(location: text.length - 1, length: 1)) }
-        return text
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
+        .frame(width: Self.width, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Self.background))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
+        .onChange(of: model.status) { _, _ in resized() }
+    }
+
+    static let background = Brand.dynamic(light: NSColor(white: 0.97, alpha: 1),
+                                          dark: NSColor(red: 0x2C / 255, green: 0x2C / 255, blue: 0x2E / 255, alpha: 1))
+
+    private func entryView(_ entry: PopupEntry, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(entry.word).font(.system(size: 26, weight: .semibold)).kerning(-0.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !entry.pos.isEmpty {
+                        Text(entry.pos).font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    if !entry.form.isEmpty {
+                        Text(entry.form).font(.system(size: 12)).foregroundStyle(Brand.amberText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+                addButton(index)
+            }
+            if !entry.senses.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(Array(entry.senses.enumerated()), id: \.offset) { number, sense in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if entry.senses.count > 1 {
+                                Text("\(number + 1)").font(.system(size: 12)).monospacedDigit()
+                                    .foregroundStyle(.secondary).frame(width: 14, alignment: .leading)
+                            }
+                            Text(Self.sense(sense)).font(.system(size: 14)).lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            if case .failed(let message) = model.status[index] {
+                Text(message).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func addButton(_ index: Int) -> some View {
+        switch model.status[index] {
+        case .adding:
+            ProgressView().controlSize(.small).frame(width: 30, height: 30)
+        case .added:
+            Label(T("Eklendi", "Added"), systemImage: "checkmark")
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Brand.ok)
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(Capsule().fill(Brand.ok.opacity(0.13)))
+        case .already:
+            Text(T("Zaten var", "Already added"))
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+        default:
+            Button { add(index) } label: {
+                Image(systemName: "plus").font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(nsColor: Brand.ink))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Brand.amber))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(T("Anki’ye ekle", "Add to Anki"))
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 9) {
+            Divider()
+            HStack(alignment: .bottom, spacing: 14) {
+                Text(Self.sentence(model.sentence)).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineSpacing(2).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: switchLanguage) {
+                    Text(model.pair).font(.system(size: 11, weight: .semibold)).kerning(0.4)
+                        .foregroundStyle(.secondary).fixedSize()
+                }
+                .buttonStyle(.plain)
+                .help(T("Başka dil çiftine geç", "Switch to another language pair"))
+            }
+        }
+    }
+
+    /// A sense: "(context)" in grey italics, "British"/"US" as small UK/US marks.
+    static func sense(_ html: String) -> AttributedString {
+        var result = AttributedString()
+        var rest = Substring(html)
+        while !rest.isEmpty {
+            if let open = rest.range(of: "<i>"), let close = rest.range(of: "</i>", range: open.upperBound..<rest.endIndex) {
+                result += plainRun(rest[rest.startIndex..<open.lowerBound])
+                var context = AttributedString(text(rest[open.upperBound..<close.lowerBound]))
+                context.foregroundColor = .secondary
+                context.font = .system(size: 14).italic()
+                result += context
+                rest = rest[close.upperBound...]
+            } else {
+                result += plainRun(rest)
+                break
+            }
+        }
+        return result
+    }
+
+    private static func plainRun(_ html: Substring) -> AttributedString {
+        var result = AttributedString()
+        var remaining = Substring(text(html))
+        let marks = [(" British", "UK"), (" US", "US")]
+        while let (range, mark) = marks.compactMap({ pair -> (Range<Substring.Index>, String)? in
+            guard let r = remaining.range(of: pair.0) else { return nil }
+            let after = r.upperBound == remaining.endIndex || !remaining[r.upperBound].isLetter
+            return after ? (r, pair.1) : nil
+        }).min(by: { $0.0.lowerBound < $1.0.lowerBound }) {
+            result += AttributedString(String(remaining[remaining.startIndex..<range.lowerBound]))
+            var sup = AttributedString(mark)
+            sup.font = .system(size: 9, weight: .semibold)
+            sup.foregroundColor = .secondary
+            sup.baselineOffset = 4
+            result += sup
+            remaining = remaining[range.upperBound...]
+        }
+        result += AttributedString(String(remaining))
+        return result
+    }
+
+    /// The sentence with the looked-up word in bold on an amber highlight.
+    static func sentence(_ html: String) -> AttributedString {
+        var result = AttributedString()
+        var rest = Substring(html)
+        while let open = rest.range(of: "<b>"), let close = rest.range(of: "</b>", range: open.upperBound..<rest.endIndex) {
+            result += AttributedString(text(rest[rest.startIndex..<open.lowerBound]))
+            // Highlighted like a marker: amber tint behind, a hair of room on each side.
+            var word = AttributedString("\u{2009}" + text(rest[open.upperBound..<close.lowerBound]) + "\u{2009}")
+            word.font = .system(size: 12, weight: .semibold)
+            word.foregroundColor = .primary
+            word.backgroundColor = Brand.tint
+            result += word
+            rest = rest[close.upperBound...]
+        }
+        result += AttributedString(text(rest))
+        return result
+    }
+
+    /// HTML to text, spaces kept.
+    static func text(_ html: Substring) -> String {
+        String(html).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&#x27;", with: "’")
+            .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
     }
 }

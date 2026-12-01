@@ -41,10 +41,21 @@ def _text(node):
     if isinstance(node, str):
         return node
     if isinstance(node, list):
-        return "".join(_text(n) for n in node)
+        # Sibling blocks are separate senses ("to make", "to create"): keep
+        # them apart instead of gluing them into "to maketo create".
+        parts = []
+        for n in node:
+            text = _text(n)
+            if not text.strip():
+                continue
+            block = isinstance(n, dict) and n.get("tag") in ("div", "li", "p")
+            if parts and block:
+                parts.append("; ")
+            parts.append(text)
+        return "".join(parts)
     if isinstance(node, dict):
         content = (node.get("data") or {}).get("content", "")
-        if (node.get("tag") in ("details", "summary", "ol") or content in SKIP_CONTENT
+        if (node.get("tag") in ("details", "summary", "ol", "ul") or content in SKIP_CONTENT
                 or content.startswith("details-entry")):
             return ""
         return _text(node.get("content", ""))

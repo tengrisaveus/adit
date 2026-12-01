@@ -6,10 +6,25 @@ import AppKit
 /// type live in Contents/Resources; settings, the Wiktionary index and logs in
 /// ~/Library/Application Support/Adit.
 enum Adit {
+    /// "Adit Test" is a separate build (own bundle id, settings and data).
+    static let isTest = Bundle.main.bundleIdentifier?.hasSuffix(".test") ?? false
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Adit"
+
     static let support: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Adit", isDirectory: true)
+        return base.appendingPathComponent(name, isDirectory: true)
     }()
+    static var wiktionaryDir: URL { support.appendingPathComponent("wiktionary", isDirectory: true) }
+
+    /// Index of a pair; Italian-English may still be the older single file.
+    static func wiktionaryDB(_ pair: LanguagePair) -> URL {
+        let file = wiktionaryDir.appendingPathComponent("\(pair.wiktionaryName).sqlite")
+        if !FileManager.default.fileExists(atPath: file.path), pair.source == "it", pair.target == "en",
+           FileManager.default.fileExists(atPath: formsDB.path) {
+            return formsDB
+        }
+        return file
+    }
     static var config: URL { support.appendingPathComponent("config.json") }
     static var formsDB: URL { support.appendingPathComponent("it-forms.sqlite") }
     static var runsLog: URL { support.appendingPathComponent("runs.log") }
@@ -28,6 +43,7 @@ enum Adit {
         env["ADIT_CONFIG"] = config.path
         env["ADIT_HELPER"] = helper.path
         env["ADIT_FORMS_DB"] = formsDB.path
+        env["ADIT_DATA"] = wiktionaryDir.path
         env["ADIT_LOG"] = runsLog.path
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         return env
@@ -44,7 +60,7 @@ enum Adit {
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return (-1, "Python başlatılamadı: \(error.localizedDescription)") }
+        do { try process.run() } catch { return (-1, T("Python başlatılamadı: ", "Could not start Python: ") + "\(error.localizedDescription)") }
         if let input {
             stdin.fileHandleForWriting.write(input)
             try? stdin.fileHandleForWriting.close()
@@ -65,9 +81,10 @@ enum Adit {
     static let defaultConfig: [String: Any] = [
         "anki": ["url": "http://127.0.0.1:8765", "model": "Adit"],
         "profiles": [
-            "it": ["deck": "ITA", "dictionary": "Italian - English",
-                   "fallback_dictionary": "Italian", "dictionary_filter": "id=\"i_"],
-            "en": ["deck": "EN", "dictionary": "English"],
+            "it-en": ["source": "it", "target": "en", "deck": isTest ? "Adit Test" : "ITA",
+                      "apple": true, "wiktionary": true, "apple_format": "bilingual",
+                      "dictionary": "Italian - English", "fallback_dictionary": "Italian",
+                      "dictionary_filter": "id=\"i_"],
         ],
         "notify": true,
         "max_words": 20,
@@ -77,8 +94,19 @@ enum Adit {
     /// the safari-anki scripts before keeps their config and Wiktionary index.
     static func bootstrap() {
         let files = FileManager.default
-        try? files.createDirectory(at: support, withIntermediateDirectories: true)
-        let legacy = files.homeDirectoryForCurrentUser.appendingPathComponent("Projects/safari-anki")
+        try? files.createDirectory(at: wiktionaryDir, withIntermediateDirectories: true)
+        // The test build starts clean, except that it may reuse Adit's
+        // Italian-English index instead of downloading it again.
+        let legacy = isTest
+            ? files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Adit-none")
+            : files.homeDirectoryForCurrentUser.appendingPathComponent("Projects/safari-anki")
+        if isTest {
+            let mine = wiktionaryDir.appendingPathComponent("kty-it-en.sqlite")
+            let adit = support.deletingLastPathComponent().appendingPathComponent("Adit/it-forms.sqlite")
+            if !files.fileExists(atPath: mine.path), files.fileExists(atPath: adit.path) {
+                if (try? files.linkItem(at: adit, to: mine)) == nil { try? files.copyItem(at: adit, to: mine) }
+            }
+        }
         if !files.fileExists(atPath: config.path) {
             let old = legacy.appendingPathComponent("config.json")
             if files.fileExists(atPath: old.path) {
@@ -98,6 +126,27 @@ enum Adit {
             }
         }
     }
+}
+
+/// The word selected in Safari's front tab, with its sentence, URL and title
+/// (bundled safari-selection.js, run through Apple Events like the script does).
+func readSafariSelection() -> (word: String, sentence: String, url: String, title: String)? {
+    guard let page = try? String(contentsOf: Adit.resources.appendingPathComponent("python/safari-selection.js"),
+                                 encoding: .utf8) else { return nil }
+    let wrapped = "(function () { var __result = ''; var completion = function (v) { __result = String(v); };\n"
+        + page + "\nreturn __result; })()"
+    let jxa = """
+    function run(argv) {
+        var safari = Application("Safari");
+        if (!safari.running() || safari.windows.length === 0) return "";
+        return safari.doJavaScript(argv[0], { in: safari.windows[0].currentTab }) || "";
+    }
+    """
+    let output = SetupModel.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa, wrapped])
+        .trimmingCharacters(in: .newlines)
+    let parts = output.components(separatedBy: "\u{1F}") + ["", "", "", ""]
+    let word = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+    return word.isEmpty ? nil : (word, parts[1], parts[2], parts[3])
 }
 
 func log(_ message: String) {

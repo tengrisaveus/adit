@@ -56,6 +56,13 @@ class SummaryTests(unittest.TestCase):
         # whole words only: "art" must not match inside "start"
         self.assertEqual(bold_selection("start the art", "art"), "start the <b>art</b>")
 
+    def test_shorten_stays_in_own_sentence(self):
+        text = "Non ce la faccio più. Lui ha tentato di tutto, ma niente. Domani vedremo."
+        self.assertEqual(shorten(text, "tentato", 20), "Lui ha tentato di tutto, ma niente.")
+        self.assertEqual(shorten("Il dott. Rossi è arrivato. Poi è andato via.", "arrivato", 20),
+                         "Il dott. Rossi è arrivato.")
+        self.assertEqual(shorten("Era tardi… Sì, lo so. Ma non importa.", "so", 20), "Sì, lo so.")
+
     def test_shorten_keeps_clause(self):
         long = ("Ultimamente però si sono accumulati diversi segnali che mi mettono in "
                 "allarme, e sinceramente non so più cosa pensare di tutta questa situazione.")
