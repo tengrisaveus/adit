@@ -1,10 +1,10 @@
 // Adit: menu bar app with a settings window. Runs while it is open
 // unless "Oturum açılınca başlat" is switched on in the settings.
 //
-//   lookup shortcut (default ctrl-cmd-D, or tap Shift)
+//   tap Shift alone
 //       popup dictionary for the word under the pointer, in any app (OCR)
-//   Safari shortcuts (default ctrl-cmd-I / ctrl-cmd-E)
-//       add the word selected in Safari (ITA / EN)
+//   Safari shortcut (default ctrl-cmd-I)
+//       add the word selected in Safari, in the language pair it belongs to
 //
 // Shortcuts, picture size, sentence length, decks and permissions are set in
 // the settings window (Settings.swift, SettingsView.swift).
@@ -15,11 +15,21 @@ import Cocoa
 
 Adit.bootstrap()
 
-/// Safari selection -> note (the script reads the selection itself).
-func run(_ profile: String) {
+/// Safari selection -> note, in the language pair the selection belongs to.
+func addSafariSelection() {
     DispatchQueue.global(qos: .userInitiated).async {
-        let result = Adit.runMiner(profile)
-        log("safari \(profile): \(result)")
+        guard let selection = readSafariSelection() else {
+            log("safari: nothing selected")
+            return
+        }
+        guard let pair = Settings.shared.pair(for: selection.sentence.isEmpty ? selection.word : selection.sentence) else {
+            log("safari: no language pair set up")
+            return
+        }
+        let result = Adit.runMiner(pair.id, ["--json"], payload: [
+            "word": selection.word, "sentence": selection.sentence,
+            "url": selection.url, "title": selection.title])
+        log("safari \(pair.id): \(result)")
     }
 }
 
@@ -28,9 +38,7 @@ let settings = Settings.shared
 
 func registerHotkeys() {
     HotkeyManager.shared.register([
-        (settings.lookupKey, "lookup", { lookup.trigger() }),
-        (settings.italianKey, "safari-it", { run("it") }),
-        (settings.englishKey, "safari-en", { run("en") }),
+        (settings.safariKey, "safari", { addSafariSelection() }),
     ])
     rebuildMenu()
 }
@@ -45,7 +53,6 @@ NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event i
         if event.keyCode == 53, lookup.isShowing { lookup.close() }  // Esc
         return
     }
-    guard settings.shiftLookup else { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         .subtracting([.capsLock, .numericPad, .function])
     if flags == .shift {
@@ -61,8 +68,7 @@ NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event i
 
 final class MenuTarget: NSObject {
     @objc func lookupNow() { lookup.trigger() }
-    @objc func addItalian() { run("it") }
-    @objc func addEnglish() { run("en") }
+    @objc func addSafari() { addSafariSelection() }
     @objc func openSettings() { SettingsWindow.shared.show() }
     @objc func openSetup() { SetupWindow.shared.show() }
     @objc func openLog() {
@@ -79,49 +85,58 @@ if let button = statusItem.button {
 /// Menu titles show the current shortcuts, so it is rebuilt when they change.
 func rebuildMenu() {
     let menu = NSMenu()
-    let items: [(String, Selector, Hotkey?)] = [
-        ("Açılır sözlük", #selector(MenuTarget.lookupNow), settings.lookupKey),
-        ("Safari seçimini ekle (ITA)", #selector(MenuTarget.addItalian), settings.italianKey),
-        ("Safari seçimini ekle (EN)", #selector(MenuTarget.addEnglish), settings.englishKey),
+    let items: [(String, Selector, String)] = [
+        (T("Açılır sözlük", "Popup dictionary"), #selector(MenuTarget.lookupNow), "⇧ Shift"),
+        (T("Safari seçimini ekle", "Add Safari selection"), #selector(MenuTarget.addSafari), settings.safariKey.label),
     ]
-    for (title, action, hotkey) in items {
-        let item = NSMenuItem(title: hotkey.map { "\(title)    \($0.label)" } ?? title, action: action, keyEquivalent: "")
+    for (title, action, key) in items {
+        let item = NSMenuItem(title: "\(title)    \(key)", action: action, keyEquivalent: "")
         item.target = target
         menu.addItem(item)
     }
     if !HotkeyManager.shared.failures.isEmpty {
-        menu.addItem(withTitle: "Kısayol çakışması: \(HotkeyManager.shared.failures.joined(separator: ", "))",
+        menu.addItem(withTitle: T("Kısayol çakışması: ", "Shortcut conflict: ") + "\(HotkeyManager.shared.failures.joined(separator: ", "))",
                      action: nil, keyEquivalent: "")
     }
     menu.addItem(NSMenuItem.separator())
-    let prefs = NSMenuItem(title: "Ayarlar…", action: #selector(MenuTarget.openSettings), keyEquivalent: ",")
+    let prefs = NSMenuItem(title: T("Ayarlar…", "Settings…"), action: #selector(MenuTarget.openSettings), keyEquivalent: ",")
     prefs.target = target
     menu.addItem(prefs)
-    let setup = NSMenuItem(title: "Kurulum…", action: #selector(MenuTarget.openSetup), keyEquivalent: "")
+    let setup = NSMenuItem(title: T("Kurulum…", "Setup…"), action: #selector(MenuTarget.openSetup), keyEquivalent: "")
     setup.target = target
     menu.addItem(setup)
-    let logItem = NSMenuItem(title: "Çalışma kaydını göster", action: #selector(MenuTarget.openLog), keyEquivalent: "")
+    let logItem = NSMenuItem(title: T("Çalışma kaydını göster", "Show log"), action: #selector(MenuTarget.openLog), keyEquivalent: "")
     logItem.target = target
     menu.addItem(logItem)
     menu.addItem(NSMenuItem.separator())
-    menu.addItem(withTitle: "Çıkış", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    menu.addItem(withTitle: T("Çıkış", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     statusItem.menu = menu
 }
 
 settings.onHotkeysChanged = { registerHotkeys() }
+NotificationCenter.default.addObserver(forName: Settings.languageChanged, object: nil, queue: .main) { _ in rebuildMenu() }
 registerHotkeys()
 
+// SIGUSR1 adds the Safari selection, SIGUSR2 opens the popup: testable without a keyboard.
 signal(SIGUSR1, SIG_IGN)
 signal(SIGUSR2, SIG_IGN)
 let usr1 = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-usr1.setEventHandler { run("it") }
+usr1.setEventHandler { addSafariSelection() }
 usr1.resume()
 let usr2 = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .main)
-usr2.setEventHandler { run("en") }
+usr2.setEventHandler { lookup.trigger() }
 usr2.resume()
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+#if ADIT_TEST
+Snapshot.runIfAsked()
+DispatchQueue.global().async { log("pair options: " + Languages.options().map(\.id).joined(separator: ", ")) }
+#endif
 // Open the setup checklist if anything required is missing (new Mac).
-DispatchQueue.main.async { SetupWindow.shared.showIfNeeded() }
+// `open Adit.app --args --setup` / `--settings` opens a window directly.
+DispatchQueue.main.async {
+    if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }
+    if CommandLine.arguments.contains("--setup") { SetupWindow.shared.show() } else { SetupWindow.shared.showIfNeeded() }
+}
 app.run()

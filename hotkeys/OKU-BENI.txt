@@ -1,27 +1,27 @@
-ADIT — ekrandaki kelimeleri sözlükte aç, tek tıkla Anki'ye ekle
-================================================================
+ADIT
+====
 
-KURULUM
-1. Adit'i "Applications" klasörüne sürükle.
-2. İlk açılış: Adit Apple'a kayıtlı bir geliştirici imzası taşımıyor, bu
-   yüzden macOS ilk seferde açmayı reddeder. Bir kez şunu yap:
-     Applications'ta Adit'e sağ tıkla → Aç → açılan pencerede tekrar "Aç".
-   (Olmazsa: Sistem Ayarları → Gizlilik ve Güvenlik → en altta
-   "Adit engellendi" yanındaki "Yine de Aç".)
-3. Adit menü çubuğunda bir maden girişi simgesi olarak çalışır ve
-   "Adit Kurulum" penceresini açar. Oradaki her satırı tamamla:
-     - Python 3           → "Yükle" (Apple'ın Komut Satırı Araçları)
-     - Anki + AnkiConnect → Anki'yi indir, sonra eklenti kodu 2055492159
-     - macOS sözlükleri    → Sözlük uygulaması → Ayarlar'da
-                             "Italian - English", "Italian", "English" işaretle
-     - Wiktionary verisi   → "İndir ve hazırla" (~25 MB, 1–2 dakika)
-     - Not tipi ve desteler→ "Oluştur" (Anki açıkken)
-     - Ekran kaydı izni    → "İzin ver", sonra Adit'i kapatıp yeniden aç
+ENGLISH
+1. Drag Adit to Applications.
+2. First launch: Adit is not signed with an Apple developer certificate, so
+   macOS refuses it the first time. Once: right-click Adit in Applications →
+   Open → Open. (Or System Settings → Privacy & Security → "Open Anyway".)
+3. Adit lives in the menu bar and opens its setup assistant: choose the app
+   language and the languages you learn, then follow the steps (Python,
+   Anki + AnkiConnect, dictionaries, permissions).
+Use: point at a word anywhere on screen and tap Shift. "+" adds it to Anki.
+In Safari, select a word and press ⌃⌘I.
 
-KULLANIM
-- Fareyi ekrandaki bir kelimenin üstüne getir (altyazı, Safari, PDF…),
-  ⌃⌘D'ye bas: sözlük penceresi açılır. "+" ile o girdiyi Anki'ye ekle.
-- Safari'de bir kelime seç: ⌃⌘I (İtalyanca) / ⌃⌘E (İngilizce) doğrudan ekler.
-- Kısayollar, görsel boyutu, desteler: menü çubuğu simgesi → Ayarlar…
+TÜRKÇE
+1. Adit'i Applications klasörüne sürükle.
+2. İlk açılış: Adit Apple'a kayıtlı bir geliştirici imzası taşımıyor, bu yüzden
+   macOS ilk seferde açmayı reddeder. Bir kez: Applications'ta Adit'e sağ tıkla
+   → Aç → tekrar "Aç". (Ya da Sistem Ayarları → Gizlilik ve Güvenlik →
+   "Yine de Aç".)
+3. Adit menü çubuğunda çalışır ve kurulum yardımcısını açar: uygulama dilini ve
+   öğrendiğin dilleri seç, sonra adımları izle (Python, Anki + AnkiConnect,
+   sözlükler, izinler).
+Kullanım: ekranda bir kelimenin üstüne gel ve Shift'e bas. "+" ile Anki'ye ekle.
+Safari'de bir kelime seçip ⌃⌘I'ya bas.
 
-Ayarlar ve veriler: ~/Library/Application Support/Adit
+Settings and data / Ayarlar ve veriler: ~/Library/Application Support/Adit

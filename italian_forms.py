@@ -1,5 +1,10 @@
 """Which verb form is this? "tenterei" -> "condizionale presente · 1ª persona singolare".
 
+Works for any language pair with a Wiktionary index (tools/build_forms.py ->
+kty-<source>-<target>.sqlite). Italian gets Italian grammar names, compound
+tenses and the Italian spelling rules; other languages show Wiktionary's own
+description ("third-person singular simple present").
+
 Apple's dictionaries map an inflected word to its lemma but never say which
 form it was. The Wiktionary data does (data/it-forms.sqlite, built by
 tools/build_forms.py). Compound tenses are read off the sentence: a past
@@ -15,6 +20,16 @@ import unicodedata
 
 DB_PATH = os.environ.get("ADIT_FORMS_DB") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "data", "it-forms.sqlite")
+DATA_DIR = os.environ.get("ADIT_DATA") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "data")
+
+
+def db_path(source="it", target="en"):
+    """Index for a language pair; Italian-English may also be the old file."""
+    path = os.path.join(DATA_DIR, f"kty-{source}-{target}.sqlite")
+    if not os.path.exists(path) and (source, target) == ("it", "en"):
+        return DB_PATH
+    return path
 
 TENSES = [  # checked in order, first match wins
     ("imperfect subjunctive", "congiuntivo imperfetto"),
@@ -74,8 +89,13 @@ def _strip_accents(word):
 
 
 class Forms:
-    def __init__(self, path=DB_PATH):
+    def __init__(self, path=DB_PATH, lang="it"):
         self.db = sqlite3.connect(path) if os.path.exists(path) else None
+        self.lang = lang
+        self.italian = lang == "it"
+
+    def label(self, description):
+        return label(description) if self.italian else generic_label(description)
 
     def lookup(self, word):
         """[(lemma, description)] for a surface form, accents tolerated."""
@@ -146,8 +166,8 @@ def candidate_terms(word, sentence="", forms=None):
                 variants = [" ".join(span)]
                 for k, token in enumerate(span):  # one verb back to its infinitive
                     lemmas = [lemma for lemma, text in _verb_readings(forms, token)
-                              if not text.startswith("participio")]
-                    bare = CLITIC_INFINITIVE.sub("re", token)  # farne -> fare
+                              if not _participle(text)]
+                    bare = CLITIC_INFINITIVE.sub("re", token) if forms.italian else token  # farne -> fare
                     if bare != token:
                         lemmas.append(bare)
                     for lemma in dict.fromkeys(lemmas):
@@ -164,6 +184,21 @@ def candidate_terms(word, sentence="", forms=None):
     else:
         terms.append(w)
     return list(dict.fromkeys(terms))
+
+
+INFLECTION_WORDS = ("person", "participle", "gerund", "infinitive", "past", "present", "future",
+                    "imperative", "subjunctive", "conditional", "plural", "singular", "tense",
+                    "comparative", "superlative", "preterite", "imperfect")
+
+
+def generic_label(description):
+    """Other languages: Wiktionary's own words, if it describes an inflection."""
+    text = description.strip()
+    return text if any(w in text.lower() for w in INFLECTION_WORDS) else ""
+
+
+def _participle(text):
+    return text.startswith("participio passato") or "past participle" in text.lower()
 
 
 def label(description):
@@ -187,9 +222,11 @@ def _verb_readings(forms, word, lemma=None):
     """[(lemma, italian label)] for the verbal readings of word."""
     readings = []
     for found, description in forms.lookup(word):
-        text = label(description)
+        text = forms.label(description)
         if text:
             readings.append((found, text))
+            continue
+        if not forms.italian:
             continue
         # "tentata" = feminine singular of "tentato", which is the past
         # participle of "tentare": follow one step.
@@ -204,14 +241,16 @@ def _verb_readings(forms, word, lemma=None):
         # participle stays: "mancato" the adjective is also "è mancato".
         pos = forms.lemma_pos(word)
         if pos and "v" not in pos:
-            readings = [r for r in readings if r[1].startswith("participio passato")]
+            readings = [r for r in readings if _participle(r[1])]
     elif lemma:
         # The card's word is the lemma. A reading of some other verb means the
         # word is not a verb here ("tracollo" the noun, not "tracollare");
         # only a past participle may differ ("mancato" the adjective is also
         # the participle of "mancare").
         matching = [r for r in readings if r[0] == lemma.lower()]
-        readings = matching or [r for r in readings if r[1].startswith("participio passato")]
+        readings = matching or [r for r in readings if _participle(r[1])]
+    if not forms.italian:
+        return list(dict.fromkeys(readings))
     # The data drops final accents ("russò" is stored as "russo"). Forms that
     # are always written with one cannot be meant when the word has none.
     if word and word[-1].lower() in "aoi":
@@ -252,7 +291,7 @@ def analyse(word, sentence="", lemma=None, forms=None):
            "lemma": "tentare", "compound": True}; text is "" if unknown."""
     forms = forms or Forms()
     readings = _verb_readings(forms, word, lemma)
-    if not readings and lemma:
+    if not readings and lemma and forms.italian:
         regular = _regular_participle(word, lemma)
         readings = [(lemma.lower(), regular)] if regular else []
     if not readings:
@@ -271,6 +310,8 @@ def describe(word, sentence="", lemma=None, forms=None, readings=None):
         return ""
     lemmas = {r[0] for r in readings}
     labels = list(dict.fromkeys(r[1] for r in readings))
+    if not forms.italian:
+        return f"{word} → " + " / ".join(labels)
     # "riguarda" is also the tu-imperative; outside an exclamation the
     # indicative is meant.
     if (any(l.startswith("indicativo") for l in labels)
