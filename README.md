@@ -8,7 +8,7 @@ An *adit* is the horizontal entrance of a mine. Adit is a macOS menu bar app
 for mining words out of whatever is on your screen into Anki: point at a word in
 a subtitle, a web page or a PDF, tap `Shift`, read the definition in a popup next
 to the pointer, and add it with one click — with the sentence it came from, its
-verb form, a small screenshot and, if you like, audio.
+verb form, a small screenshot and, from a video, the line as it was spoken.
 
 ## What it does
 
@@ -29,7 +29,9 @@ verb form, a small screenshot and, if you like, audio.
     (`ha tentato → passato prossimo · 3ª persona singolare`, Italian),
   - `Definition` is the first senses, short; the full entry goes to `Dictionary`,
   - the example is the word's own sentence, cut to the clause around it,
-  - optional word and sentence audio, read by a macOS voice.
+  - optional sentence audio from videos: Adit keeps the last 30 seconds of the
+    Mac's sound in memory (ScreenCaptureKit) and, when you look a word up, cuts
+    the line that was just spoken (the last stretch of speech before a pause).
 - **Setup assistant and settings** in English, Turkish, Italian, German and
   French (the Mac's language by default).
 

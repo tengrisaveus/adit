@@ -26,6 +26,7 @@ func addSafariSelection() {
             log("safari: no language pair set up")
             return
         }
+        SetupModel.ensureAnki(decks: [pair.deck])
         let result = Adit.runMiner(pair.id, ["--json"], payload: [
             "word": selection.word, "sentence": selection.sentence,
             "url": selection.url, "title": selection.title])
@@ -116,6 +117,8 @@ func rebuildMenu() {
 settings.onHotkeysChanged = { registerHotkeys() }
 NotificationCenter.default.addObserver(forName: Settings.languageChanged, object: nil, queue: .main) { _ in rebuildMenu() }
 registerHotkeys()
+// Sentence audio from videos: keep the last seconds of sound in memory.
+if settings.videoAudio { SystemAudio.shared.start() }
 
 // SIGUSR1 adds the Safari selection, SIGUSR2 opens the popup: testable without a keyboard.
 signal(SIGUSR1, SIG_IGN)

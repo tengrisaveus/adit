@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 /// Popup dictionary: word under the pointer -> every reading of it next to the
@@ -11,6 +12,8 @@ final class Lookup {
     private var current: (hit: ScreenWord.Hit, profile: String, source: String)?
     private var entries: [[String: Any]] = []
     private var generation = 0
+    /// The sentence as heard in the video (.m4a), when that setting is on.
+    private var audioClip: URL?
 
     init() {
         popup.onAdd = { [weak self] index in self?.add(index) }
@@ -27,6 +30,12 @@ final class Lookup {
         // Front app now, before anything of ours appears: that is the source.
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Ekran"
         let clock = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .short)
+        // What was just heard, taken at the key press: the line spoken before the pause.
+        let heard = Settings.shared.videoAudio ? SystemAudio.shared.snapshot() : nil
+        if Settings.shared.videoAudio && !SystemAudio.shared.isRunning { SystemAudio.shared.start() }
+        if let old = audioClip { try? FileManager.default.removeItem(at: old) }
+        audioClip = nil
+        popup.setAudio(nil)
         // Nothing of ours may be on screen while it is read.
         popup.close()
         Task {
@@ -36,10 +45,29 @@ final class Lookup {
                 self.current = (hit, hit.profile, "\(app) · \(clock)")
                 await MainActor.run { self.popup.showLoading(at: anchor, word: hit.word) }
                 self.preview()
+                if let heard { self.cutSentence(heard, generation: mine) }
             } catch ScreenWord.Failure.permission {
                 await MainActor.run { self.popup.close(); Self.askForScreenRecording() }
             } catch {
                 await MainActor.run { self.popup.showMessage(T("İmlecin altında kelime bulunamadı.", "No word found under the pointer."), at: anchor) }
+            }
+        }
+    }
+
+    /// The spoken sentence from the audio buffer, written next to the screenshot.
+    private func cutSentence(_ heard: (samples: [Float], rate: Double), generation mine: Int) {
+        work.async {
+            guard let clip = SystemAudio.sentence(in: heard.samples, rate: heard.rate) else {
+                log("video audio: no speech in the last \(Int(SystemAudio.seconds)) s")
+                return
+            }
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("adit-audio-\(Int(Date().timeIntervalSince1970 * 1000)).m4a")
+            guard SystemAudio.writeM4A(clip, rate: heard.rate, to: url) else { return }
+            DispatchQueue.main.async {
+                guard mine == self.generation else { try? FileManager.default.removeItem(at: url); return }
+                self.audioClip = url
+                self.popup.setAudio(url)
             }
         }
     }
@@ -79,9 +107,14 @@ final class Lookup {
     private func add(_ index: Int) {
         guard let current, index < entries.count, let term = entries[index]["term"] as? String else { return }
         popup.setStatus(.adding, entry: index)
+        let audio = audioClip
         work.async {
             var payload = ["word": current.hit.word, "sentence": current.hit.sentence,
                            "source": current.source, "term": term]
+            if let audio, FileManager.default.fileExists(atPath: audio.path) { payload["audio"] = audio.path }
+            if let deck = Settings.shared.pairs.first(where: { $0.id == current.profile })?.deck {
+                SetupModel.ensureAnki(decks: [deck])
+            }
             var picture: URL?
             if let image = current.hit.picture, let jpeg = Self.jpeg(image) {
                 let url = FileManager.default.temporaryDirectory
@@ -139,6 +172,7 @@ final class LookupPopup: NSObject {
     private var anchor = NSPoint.zero
     private var clickMonitor: Any?
     private var hosting: PopupHostingView<PopupView>!
+    private var player: AVAudioPlayer?
 
     var isVisible: Bool { panel.isVisible }
 
@@ -156,6 +190,7 @@ final class LookupPopup: NSObject {
             model: model,
             add: { [weak self] index in self?.onAdd?(index) },
             switchLanguage: { [weak self] in self?.onSwitchLanguage?() },
+            play: { [weak self] in self?.playAudio() },
             resized: { [weak self] in DispatchQueue.main.async { self?.resize() } }))
         panel.contentView = hosting
     }
@@ -193,6 +228,20 @@ final class LookupPopup: NSObject {
 
     func setStatus(_ status: PopupEntry.Status, entry: Int) {
         model.status[entry] = status
+    }
+
+    /// The sentence audio the card will get; the speaker button plays it.
+    func setAudio(_ url: URL?) {
+        player?.stop()
+        player = nil
+        model.audio = url
+    }
+
+    private func playAudio() {
+        guard let url = model.audio else { return }
+        player?.stop()
+        player = try? AVAudioPlayer(contentsOf: url)
+        player?.play()
     }
 
     func close() {
@@ -256,6 +305,7 @@ final class PopupModel: ObservableObject {
     @Published var sentence = ""
     @Published var pair = ""
     @Published var status: [Int: PopupEntry.Status] = [:]
+    @Published var audio: URL?
 }
 
 struct PopupView: View {
@@ -263,6 +313,7 @@ struct PopupView: View {
     @ObservedObject var model: PopupModel
     let add: (Int) -> Void
     let switchLanguage: () -> Void
+    let play: () -> Void
     let resized: () -> Void
 
     var body: some View {
@@ -362,6 +413,14 @@ struct PopupView: View {
             HStack(alignment: .bottom, spacing: 14) {
                 Text(Self.sentence(model.sentence)).font(.system(size: 12)).foregroundStyle(.secondary)
                     .lineSpacing(2).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                if model.audio != nil {
+                    Button(action: play) {
+                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 12))
+                            .foregroundStyle(Brand.amberText)
+                    }
+                    .buttonStyle(.plain)
+                    .help(T("Videodan alınan cümle sesi: dinle", "Sentence audio from the video: listen"))
+                }
                 Button(action: switchLanguage) {
                     Text(model.pair).font(.system(size: 11, weight: .semibold)).kerning(0.4)
                         .foregroundStyle(.secondary).fixedSize()

@@ -20,8 +20,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -107,73 +105,14 @@ def out(message):
     sys.exit(0)
 
 
-# Optional card audio, spoken by a macOS voice: config.json "audio":
-# {"word": true, "sentence": true}. Off when missing.
-AUDIO = {}
-
-# Novelty and robotic voices; a natural one of the language is picked instead.
-ODD_VOICES = ("Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News",
-              "Jester", "Organ", "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox", "Fred",
-              "Junior", "Kathy", "Ralph", "Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko",
-              "Sandy", "Shelley")
-
-
-def voice_for(language):
-    """The best installed macOS voice for a language code ("it"), or None."""
-    try:
-        listing = subprocess.run(["/usr/bin/say", "-v", "?"], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    voices = []
-    for line in listing.splitlines():
-        match = re.match(r"^(.+?)\s+([a-z]{2,3})_[A-Za-z0-9]+\s+#", line)
-        if match and match.group(2) == language:
-            voices.append(match.group(1).strip())
-    if not voices:
-        return None
-
-    def rank(name):
-        if "Premium" in name:
-            return 0
-        if "Enhanced" in name:
-            return 1
-        if name.split(" (")[0] in ODD_VOICES:
-            return 4
-        return 2 if name != "Samantha" else 1.5
-    return sorted(voices, key=rank)[0]
-
-
-def speak(text, language, name):
-    """An .m4a file of `text` read aloud, or None (no voice, or it failed)."""
-    text = clean(re.sub(r"<[^>]+>", "", html.unescape(text or "")))
-    voice = voice_for(language) if text else None
-    if not voice:
-        return None
-    folder = tempfile.gettempdir()
-    aiff = os.path.join(folder, name + ".aiff")
-    m4a = os.path.join(folder, name + ".m4a")
-    try:
-        subprocess.run(["/usr/bin/say", "-v", voice, "-o", aiff, text], check=True, timeout=60,
-                       capture_output=True)
-        subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", aiff, m4a], check=True,
-                       timeout=60, capture_output=True)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    finally:
-        if os.path.exists(aiff):
-            os.remove(aiff)
-    return m4a if os.path.exists(m4a) else None
-
-
 def load_config():
-    global NOTIFY, MAX_WORDS, AUDIO
+    global NOTIFY, MAX_WORDS
     if not os.path.exists(CONFIG_PATH):
         out("No config.json - copy config.example.json to config.json and edit it.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = json.load(f)
     NOTIFY = bool(config.get("notify"))
     MAX_WORDS = int(config.get("max_words", MAX_WORDS))
-    AUDIO = config.get("audio") or {}
     return config
 
 
@@ -767,7 +706,7 @@ def main():
     else:
         fields = {k: v for k, v in fields.items() if k in NEW_FIELDS or k in model_fields}
 
-    # Screenshot and sentence audio from the subtitle reader.
+    # Screenshot and the sentence as heard in the video, from the app.
     for key, field, wrap in (("picture", "Picture", '<img src="{}">'),
                              ("audio", "SentenceAudio", "[sound:{}]")):
         path = extra.get(key)
@@ -776,20 +715,6 @@ def main():
                           filename=os.path.basename(path), path=path).get("result")
             if stored:
                 fields[field] = wrap.format(html.escape(stored))
-
-    # Word and sentence read aloud by a macOS voice, if switched on.
-    language = profile.get("source") or argument.split("-")[0]
-    stamp = f"{int(time.time() * 1000)}"
-    for key, field, text in (("word", "WordAudio", fields.get("Word")),
-                             ("sentence", "SentenceAudio", fields.get("Sentence"))):
-        if AUDIO.get(key) and field in model_fields and not fields.get(field):
-            path = speak(text, language, f"adit-{key}-{stamp}")
-            if path:
-                stored = anki(url_anki, "storeMediaFile",
-                              filename=os.path.basename(path), path=path).get("result")
-                if stored:
-                    fields[field] = f"[sound:{html.escape(stored)}]"
-                os.remove(path)
 
     response = anki(url_anki, "addNote", note={
         "deckName": profile["deck"],
