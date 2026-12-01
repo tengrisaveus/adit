@@ -160,18 +160,27 @@ final class SetupModel: ObservableObject {
     func createNotetype() {
         notetype = .working
         DispatchQueue.global(qos: .userInitiated).async {
-            let config = Settings.readConfig()
-            let model = (config["anki"] as? [String: Any])?["model"] as? String ?? "Adit"
-            if !(Self.anki("modelNames") as? [String] ?? []).contains(model),
-               let params = Self.notetypeParams(name: model) {
-                _ = Self.anki("createModel", params)
-            }
-            for deck in Set(Settings.shared.pairs.map(\.deck)) {
-                _ = Self.anki("createDeck", ["deck": deck])
-            }
+            _ = Self.ensureAnki(decks: Set(Settings.shared.pairs.map(\.deck)))
             let ok = self.notetypeReady()
             self.main { self.notetype = ok ? .ok : .missing }
         }
+    }
+
+    /// Makes sure Anki has Adit's note type and these decks, creating what is
+    /// missing (the note type ships inside the app). False if Anki is closed.
+    /// Called from setup and before every card, so nobody has to make decks by hand.
+    @discardableResult
+    static func ensureAnki(decks: Set<String>) -> Bool {
+        guard let models = anki("modelNames") as? [String] else { return false }
+        let model = (Settings.readConfig()["anki"] as? [String: Any])?["model"] as? String ?? "Adit"
+        if !models.contains(model), let params = notetypeParams(name: model) {
+            _ = anki("createModel", params)
+        }
+        let existing = Set(anki("deckNames") as? [String] ?? [])
+        for deck in decks.subtracting(existing) where !deck.isEmpty {
+            _ = anki("createDeck", ["deck": deck])
+        }
+        return true
     }
 
     /// createModel parameters from the bundled notetype/ folder.
@@ -514,7 +523,8 @@ struct SetupView: View {
     private var ankiPage: some View {
         VStack(spacing: 14) {
             intro("rectangle.on.rectangle", T("Anki’yi bağlayalım", "Let’s connect Anki"),
-                  T("Adit kartları Anki’ye AnkiConnect eklentisiyle ekler. Bu tek seferlik.", "Adit adds cards to Anki with the AnkiConnect add-on. You only do this once."))
+                  T("Adit kartları Anki’ye AnkiConnect eklentisiyle ekler. Kart tipini ve her dil için bir desteyi Adit kendisi oluşturur; Anki’de bir şey hazırlaman gerekmez.",
+                    "Adit adds cards to Anki with the AnkiConnect add-on. It creates its own card type and a deck for each language; you don’t need to set anything up in Anki."))
             GroupBox {
                 VStack(spacing: 0) {
                     checkRow("Anki", done: model.ankiInstalled, current: !model.ankiInstalled) {

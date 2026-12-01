@@ -168,8 +168,9 @@ enum Languages {
         return [pair.dictionary, pair.fallback].compactMap { $0 }.filter { !installed.contains($0) }
     }
 
+    /// "Adit::İtalyanca": a subdeck per language under one "Adit" deck in Anki.
     static func defaultDeck(_ source: String) -> String {
-        Adit.isTest ? "Adit Test" : source.uppercased()
+        Adit.isTest ? "Adit Test" : "Adit::\(name(source))"
     }
 
     /// Which configured pair a piece of text belongs to (by its language).

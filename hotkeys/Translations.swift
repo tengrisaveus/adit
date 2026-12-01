@@ -193,13 +193,25 @@ let translations: [String: (it: String, de: String, fr: String)] = [
     // Units and audio
     "{n} words": ("{n} parole", "{n} Wörter", "{n} mots"),
     "Audio": ("Audio", "Audio", "Audio"),
-    "Add the word’s audio": ("Aggiungi l’audio della parola", "Aussprache des Wortes hinzufügen", "Ajouter l’audio du mot"),
-    "Add the sentence’s audio": ("Aggiungi l’audio della frase", "Audio des Satzes hinzufügen", "Ajouter l’audio de la phrase"),
-    "Read by your Mac’s voices. Skipped if there is no voice for the language; you can download voices in System Settings ▸ Accessibility ▸ Spoken Content.":
-        ("Letto dalle voci del Mac. Se manca una voce per la lingua non viene aggiunto; puoi scaricare voci in Impostazioni di Sistema ▸ Accessibilità ▸ Contenuto letto.",
-         "Wird von den Stimmen deines Mac gelesen. Fehlt eine Stimme für die Sprache, entfällt es; Stimmen lädst du unter Systemeinstellungen ▸ Bedienungshilfen ▸ Gesprochene Inhalte.",
-         "Lu par les voix de votre Mac. Ignoré s’il n’y a pas de voix pour la langue ; vous pouvez télécharger des voix dans Réglages Système ▸ Accessibilité ▸ Contenu énoncé."),
     "{n}%": ("{n}%", "{n} %", "{n} %"),
     "Welcome to Adit": ("Benvenuto in Adit", "Willkommen bei Adit", "Bienvenue dans Adit"),
     "Choose the app language": ("Scegli la lingua dell’app", "Wähle die App-Sprache", "Choisissez la langue de l’app"),
+    "Record the sentence audio from videos": ("Registra l’audio della frase dai video", "Satz-Audio aus Videos aufnehmen", "Enregistrer l’audio de la phrase depuis les vidéos"),
+    "When you press Shift, the line just spoken is added to the card.": ("Quando premi Maiusc, la battuta appena detta viene aggiunta alla scheda.", "Wenn du Umschalt drückst, kommt der gerade gesprochene Satz auf die Karte.", "Quand vous appuyez sur Maj, la réplique qui vient d’être dite est ajoutée à la carte."),
+    "Adit keeps only the last 30 seconds of your Mac’s sound, in memory; only the sentence added to a card is saved. While this is on, macOS shows its screen-recording indicator in the menu bar.":
+        ("Adit tiene solo gli ultimi 30 secondi dell’audio del Mac, in memoria; viene salvata solo la frase aggiunta a una scheda. Quando è attivo, macOS mostra l’indicatore di registrazione schermo nella barra dei menu.",
+         "Adit behält nur die letzten 30 Sekunden des Mac-Tons im Arbeitsspeicher; gespeichert wird nur der Satz, der auf eine Karte kommt. Solange das an ist, zeigt macOS in der Menüleiste das Symbol für Bildschirmaufnahme.",
+         "Adit ne garde que les 30 dernières secondes du son du Mac, en mémoire ; seule la phrase ajoutée à une carte est enregistrée. Tant que c’est activé, macOS affiche l’indicateur d’enregistrement de l’écran dans la barre des menus."),
+    "Sentence audio from the video: listen": ("Audio della frase dal video: ascolta", "Satz-Audio aus dem Video: anhören", "Audio de la phrase depuis la vidéo : écouter"),
+    "Adit adds cards to Anki with the AnkiConnect add-on. It creates its own card type and a deck for each language; you don’t need to set anything up in Anki.":
+        ("Adit aggiunge le schede ad Anki con il componente AnkiConnect. Crea da sé il proprio tipo di scheda e un mazzo per ogni lingua; in Anki non devi preparare nulla.",
+         "Adit fügt Karten mit dem Add-on AnkiConnect zu Anki hinzu. Kartentyp und einen Stapel pro Sprache legt Adit selbst an; in Anki musst du nichts vorbereiten.",
+         "Adit ajoute les cartes à Anki avec le module AnkiConnect. Il crée lui-même son type de carte et un paquet par langue ; rien à préparer dans Anki."),
+    "New deck…": ("Nuovo mazzo…", "Neuer Stapel…", "Nouveau paquet…"),
+    "New deck": ("Nuovo mazzo", "Neuer Stapel", "Nouveau paquet"),
+    "Cards for this language go into this deck. For a subdeck use two colons: Adit::Italian":
+        ("Le schede di questa lingua vanno in questo mazzo. Per un sottomazzo usa due volte i due punti: Adit::Italiano",
+         "Karten dieser Sprache kommen in diesen Stapel. Für einen Unterstapel zwei Doppelpunkte: Adit::Italienisch",
+         "Les cartes de cette langue vont dans ce paquet. Pour un sous-paquet, utilisez deux fois deux-points : Adit::Italien"),
+    "Cancel": ("Annulla", "Abbrechen", "Annuler"),
 ]

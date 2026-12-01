@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ImageIO
 
 #if ADIT_TEST
@@ -7,6 +8,45 @@ import ImageIO
 enum Snapshot {
     static func runIfAsked() {
         let args = CommandLine.arguments
+        // `--ensure-anki DECK`: create Adit's note type and DECK in Anki if missing.
+        if let i = args.firstIndex(of: "--ensure-anki"), i + 1 < args.count {
+            DispatchQueue.global().async { print(SetupModel.ensureAnki(decks: [args[i + 1]])); exit(0) }
+            return
+        }
+        // `--clip IN OUT`: the sentence SystemAudio would cut from an audio file.
+        if let i = args.firstIndex(of: "--clip"), i + 2 < args.count,
+           let file = try? AVAudioFile(forReading: URL(fileURLWithPath: args[i + 1])),
+           let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+           (try? file.read(into: buffer)) != nil, let data = buffer.floatChannelData {
+            let rate = file.processingFormat.sampleRate
+            let samples = Array(UnsafeBufferPointer(start: data[0], count: Int(buffer.frameLength)))
+            let clip = SystemAudio.sentence(in: samples, rate: rate)
+            let wrote = clip.map { SystemAudio.writeM4A($0, rate: rate, to: URL(fileURLWithPath: args[i + 2])) } ?? false
+            let report = String(format: "in %.2f s, clip %.2f s, written %@\n", Double(samples.count) / rate,
+                                Double(clip?.count ?? 0) / rate, wrote ? "yes" : "no")
+            try? report.write(toFile: args[i + 2] + ".txt", atomically: true, encoding: .utf8)
+            exit(0)
+        }
+        // `--record SECONDS OUT`: record the Mac's sound for SECONDS, then cut and save the sentence.
+        if let i = args.firstIndex(of: "--record"), i + 2 < args.count, let seconds = Double(args[i + 1]) {
+            SystemAudio.shared.start()
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                let out = args[i + 2]
+                var report = "running \(SystemAudio.shared.isRunning)\n"
+                if let heard = SystemAudio.shared.snapshot() {
+                    let peak = heard.samples.reduce(Float(0)) { max($0, abs($1)) }
+                    report += String(format: "buffer %.2f s, peak %.3f\n", Double(heard.samples.count) / heard.rate, peak)
+                    _ = SystemAudio.writeM4A(heard.samples, rate: heard.rate, to: URL(fileURLWithPath: out + "-full.m4a"))
+                    if let clip = SystemAudio.sentence(in: heard.samples, rate: heard.rate) {
+                        report += String(format: "clip %.2f s\n", Double(clip.count) / heard.rate)
+                        _ = SystemAudio.writeM4A(clip, rate: heard.rate, to: URL(fileURLWithPath: out))
+                    } else { report += "no speech found\n" }
+                } else { report += "buffer empty\n" }
+                try? report.write(toFile: out + ".txt", atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            return
+        }
         // `--ocr IMAGE X Y OUT`: the word and sentence OCR finds at pixel (X, Y), written to OUT.
         if let i = args.firstIndex(of: "--ocr"), i + 4 < args.count,
            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[i + 1]) as CFURL, nil),
@@ -56,6 +96,7 @@ enum Snapshot {
                 let entries = (json?["entries"] as? [[String: Any]] ?? []).compactMap { $0["fields"] as? [String: String] }
                 popup.show(entries: entries, sentence: sentence, word: "stampo", profile: profile)
                 if mode == "dark" { popup.setStatus(.added, entry: 0) }
+                popup.setAudio(URL(fileURLWithPath: NSTemporaryDirectory() + "adit-preview.m4a"))
             }))
         }
         // `--snapshot DIR popup,light-settings-3`: only the screens whose name contains one of these.

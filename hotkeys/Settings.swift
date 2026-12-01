@@ -48,8 +48,14 @@ final class Settings: ObservableObject {
     @Published var pairs: [LanguagePair] { didSet { writeConfig() } }
     @Published var maxWords: Int { didSet { writeConfig() } }
     @Published var notify: Bool { didSet { writeConfig() } }
-    @Published var audioWord: Bool { didSet { writeConfig() } }
-    @Published var audioSentence: Bool { didSet { writeConfig() } }
+    /// Keep the Mac's sound in memory and attach the spoken sentence to cards
+    /// made from the screen (SystemAudio.swift).
+    @Published var videoAudio: Bool {
+        didSet {
+            defaults.set(videoAudio, forKey: "videoAudio")
+            if videoAudio { SystemAudio.shared.start() } else { SystemAudio.shared.stop() }
+        }
+    }
 
     private let defaults = UserDefaults.standard
     private var loading = true
@@ -74,9 +80,7 @@ final class Settings: ObservableObject {
         pairs = profiles.keys.sorted().map { LanguagePair(id: $0, config: profiles[$0]!) }
         maxWords = config["max_words"] as? Int ?? 20
         notify = config["notify"] as? Bool ?? true
-        let audio = config["audio"] as? [String: Any] ?? [:]
-        audioWord = audio["word"] as? Bool ?? false
-        audioSentence = audio["sentence"] as? Bool ?? false
+        videoAudio = defaults.object(forKey: "videoAudio") as? Bool ?? false
         if language != "auto" && !pairs.contains(where: { $0.id == language }) { language = "auto" }
         loading = false
     }
@@ -109,7 +113,7 @@ final class Settings: ObservableObject {
         if config.isEmpty { config = Adit.defaultConfig }
         config["max_words"] = maxWords
         config["notify"] = notify
-        config["audio"] = ["word": audioWord, "sentence": audioSentence]
+        config.removeValue(forKey: "audio")  // the old macOS-voice setting
         config["profiles"] = Dictionary(uniqueKeysWithValues: pairs.map { ($0.id, $0.config) })
         if let data = try? JSONSerialization.data(withJSONObject: config,
                                                   options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {

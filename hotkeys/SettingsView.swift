@@ -263,6 +263,8 @@ struct PairRow: View {
                         ForEach(Array(Set(decks + [pair.deck])).sorted(), id: \.self) { deck in
                             Button(deck) { pair.deck = deck }
                         }
+                        Divider()
+                        Button(T("Yeni deste…", "New deck…")) { newDeck() }
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
@@ -303,6 +305,25 @@ struct PairRow: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
+    }
+
+    /// Asks for a name and creates the deck in Anki right away (or with the first card).
+    private func newDeck() {
+        let alert = NSAlert()
+        alert.messageText = T("Yeni deste", "New deck")
+        alert.informativeText = T("Bu dilin kartları bu desteye eklenir. Alt deste için iki nokta üst üste kullan: Adit::İtalyanca",
+                                  "Cards for this language go into this deck. For a subdeck use two colons: Adit::Italian")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = Languages.defaultDeck(pair.source)
+        alert.accessoryView = field
+        alert.addButton(withTitle: T("Oluştur", "Create"))
+        alert.addButton(withTitle: T("Vazgeç", "Cancel"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        pair.deck = name
+        DispatchQueue.global(qos: .userInitiated).async { SetupModel.ensureAnki(decks: [name]) }
     }
 
     @ViewBuilder
@@ -397,13 +418,16 @@ struct CardTab: View {
                 }
             }
             Section {
-                Toggle(T("Kelimenin sesini ekle", "Add the word’s audio"), isOn: $settings.audioWord)
-                Toggle(T("Cümlenin sesini ekle", "Add the sentence’s audio"), isOn: $settings.audioSentence)
+                Toggle(isOn: $settings.videoAudio) {
+                    RowTitle(title: T("Videodan cümle sesini kaydet", "Record the sentence audio from videos"),
+                             detail: T("Shift’e bastığın anda az önce konuşulan cümle karta eklenir.",
+                                       "When you press Shift, the line just spoken is added to the card."))
+                }
             } header: {
                 Text(T("Ses", "Audio"))
             } footer: {
-                Text(T("Mac’in sesleriyle okunur. O dilin sesi yoksa eklenmez; Sistem Ayarları ▸ Erişilebilirlik ▸ Seslendirilmiş İçerik’ten ses indirebilirsin.",
-                       "Read by your Mac’s voices. Skipped if there is no voice for the language; you can download voices in System Settings ▸ Accessibility ▸ Spoken Content."))
+                Text(T("Adit, Mac’in çaldığı sesin son 30 saniyesini yalnızca bellekte tutar; diske yalnızca karta eklenen cümle yazılır. Açıkken macOS menü çubuğunda ekran kaydı simgesi görünür.",
+                       "Adit keeps only the last 30 seconds of your Mac’s sound, in memory; only the sentence added to a card is saved. While this is on, macOS shows its screen-recording indicator in the menu bar."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section(T("Bildirim", "Notification")) {
