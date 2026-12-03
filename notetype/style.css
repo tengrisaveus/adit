@@ -244,6 +244,22 @@
 .mc .replay-button svg path { fill: var(--accent); }
 .mc-sentence-audio .replay-button svg { width: 30px; height: 30px; }
 
+/* Sentence audio: a button made by the card script, plays only when tapped. */
+.mc button.mc-play {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.mc button.mc-play svg { display: block; }
+.mc button.mc-play.mc-playing svg circle { fill: var(--accent); }
+.mc button.mc-play.mc-playing svg path { fill: var(--bg); }
+.mc audio[data-button] { display: none; }
+
 /* ---------- production / listening ---------- */
 
 .mc-label {

@@ -1,6 +1,6 @@
-/* Shared by every front template; apply_notetype.py inlines it where the
-   template says MARK_JS. Anki re-runs card scripts on each card and on the
-   back side, so everything here has to be idempotent. */
+/* Shared by the card templates; the app inlines it where a template says
+   MARK_JS. Anki re-runs card scripts on each card and on the back side, so
+   everything here has to be idempotent. */
 (function () {
   function stemOf(word) {
     return word.length > 5 ? word.slice(0, Math.max(4, word.length - 3)) : word;
@@ -65,6 +65,40 @@
       targets[i].parentNode.replaceChild(blank, targets[i]);
     }
   }
+
+  /* Sentence audio is an <audio> element, not a [sound:] tag, so Anki does
+     not play it when the card opens. Turn it into a play button that plays
+     it only when tapped. Old notes with [sound:] keep Anki's own button. */
+  var PLAY = '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29"></circle>' +
+             '<path d="M56.502,32.301l-37.502,20.101l0.329,-40.804l37.173,20.703Z"></path></svg>';
+
+  function playButton(audio) {
+    if (audio.getAttribute("data-button")) return;
+    audio.setAttribute("data-button", "1");
+    audio.removeAttribute("controls");
+    audio.removeAttribute("autoplay");
+    audio.pause();
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "replay-button mc-play";
+    button.setAttribute("aria-label", "Play");
+    button.innerHTML = PLAY;
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!audio.paused) { audio.pause(); return; }
+      try { audio.currentTime = 0; } catch (e) {}
+      var playing = audio.play();
+      if (playing && playing.catch) playing.catch(function () {});
+    });
+    audio.addEventListener("play", function () { button.classList.add("mc-playing"); });
+    audio.addEventListener("pause", function () { button.classList.remove("mc-playing"); });
+    audio.addEventListener("ended", function () { button.classList.remove("mc-playing"); });
+    audio.parentNode.insertBefore(button, audio);
+  }
+
+  var audios = document.querySelectorAll(".mc audio");
+  for (var a = 0; a < audios.length; a++) playButton(audios[a]);
 
   var sentences = document.querySelectorAll(".mc-sentence[data-word]");
   for (var i = 0; i < sentences.length; i++) mark(sentences[i]);

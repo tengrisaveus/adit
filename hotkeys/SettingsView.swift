@@ -423,11 +423,18 @@ struct CardTab: View {
                              detail: T("Shift’e bastığın anda az önce konuşulan cümle karta eklenir.",
                                        "When you press Shift, the line just spoken is added to the card."))
                 }
+                Toggle(isOn: $settings.wordAudio) {
+                    RowTitle(title: T("Kelimeyi bilgisayar sesiyle oku", "Read the word with the Mac’s voice"),
+                             detail: T("Kartın arka yüzü açılınca kelime seslendirilir.",
+                                       "The word is spoken when the back of the card opens."))
+                }
             } header: {
                 Text(T("Ses", "Audio"))
             } footer: {
                 Text(T("Adit, Mac’in çaldığı sesin son 30 saniyesini yalnızca bellekte tutar; diske yalnızca karta eklenen cümle yazılır. Açıkken macOS menü çubuğunda ekran kaydı simgesi görünür.",
-                       "Adit keeps only the last 30 seconds of your Mac’s sound, in memory; only the sentence added to a card is saved. While this is on, macOS shows its screen-recording indicator in the menu bar."))
+                       "Adit keeps only the last 30 seconds of your Mac’s sound, in memory; only the sentence added to a card is saved. While this is on, macOS shows its screen-recording indicator in the menu bar.")
+                     + " " + T("Cümle sesi kartta kendiliğinden çalmaz, oynat düğmesine dokununca çalar. Kelime sesi için o dilin Mac sesi gerekir (Sistem Ayarları ▸ Erişilebilirlik ▸ Seslendirilmiş İçerik).",
+                               "On the card the sentence audio does not play by itself; tap its play button. The word needs a Mac voice for its language (System Settings ▸ Accessibility ▸ Spoken Content)."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section(T("Bildirim", "Notification")) {
