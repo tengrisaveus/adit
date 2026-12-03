@@ -16,5 +16,6 @@
     }
   },
   "notify": false,
+  "word_audio": false,
   "max_words": 20
 }

@@ -175,6 +175,8 @@ final class SetupModel: ObservableObject {
         let model = (Settings.readConfig()["anki"] as? [String: Any])?["model"] as? String ?? "Adit"
         if !models.contains(model), let params = notetypeParams(name: model) {
             _ = anki("createModel", params)
+        } else if models.contains(model) {
+            updateNotetype(model)
         }
         let existing = Set(anki("deckNames") as? [String] ?? [])
         for deck in decks.subtracting(existing) where !deck.isEmpty {
@@ -182,6 +184,76 @@ final class SetupModel: ObservableObject {
         }
         return true
     }
+
+    private static var notetypeChecked = false
+
+    /// Brings an Adit note type made by an older version up to the bundled
+    /// one (templates and CSS), once per launch. Only note types whose
+    /// templates are Adit's own ("mc mc-" cards) are touched. Version 2:
+    /// sentence audio plays only when tapped, so old notes' [sound:] tags in
+    /// SentenceAudio become <audio> elements.
+    static func updateNotetype(_ model: String) {
+        guard !notetypeChecked else { return }
+        guard let current = anki("modelTemplates", ["modelName": model]) as? [String: [String: String]],
+              let params = notetypeParams(name: model) else { return }
+        notetypeChecked = true
+        let text = current.values.flatMap { $0.values }.joined()
+        guard text.contains("class=\"mc mc-"), !text.contains(notetypeMarker) else { return }
+        let fields = Set(anki("modelFieldNames", ["modelName": model]) as? [String] ?? [])
+        let cards = params["cardTemplates"] as? [[String: String]] ?? []
+        // Only templates the note type already has; adding new ones would need createTemplate.
+        var templates: [String: [String: String]] = [:]
+        for card in cards {
+            guard let name = card["Name"], current[name] != nil else { continue }
+            templates[name] = ["Front": card["Front"] ?? "", "Back": card["Back"] ?? ""]
+        }
+        guard !templates.isEmpty,
+              anki("updateModelTemplates", ["model": ["name": model, "templates": templates]]) != nil else {
+            log("note type \(model): could not update the templates")
+            return
+        }
+        if let css = params["css"] as? String {
+            _ = anki("updateModelStyling", ["model": ["name": model, "css": css]])
+        }
+        log("note type \(model): updated to version \(notetypeVersion)")
+        if fields.contains("SentenceAudio") { clickOnlySentenceAudio(model) }
+    }
+
+    /// Old notes: SentenceAudio "[sound:x.m4a]" -> <audio src="x.m4a">, which
+    /// Anki does not play by itself (the card shows a play button instead).
+    private static func clickOnlySentenceAudio(_ model: String) {
+        let query = "\"note:\(model)\" \"SentenceAudio:*[sound:*\""
+        guard let ids = anki("findNotes", ["query": query]) as? [Int], !ids.isEmpty,
+              let notes = anki("notesInfo", ["notes": ids]) as? [[String: Any]] else { return }
+        let sound = try! NSRegularExpression(pattern: #"\[sound:([^\]]+)\]"#)
+        var changed = 0
+        for note in notes {
+            guard let id = note["noteId"] as? Int,
+                  let field = (note["fields"] as? [String: Any])?["SentenceAudio"] as? [String: Any],
+                  let value = field["value"] as? String else { continue }
+            var result = value
+            for match in sound.matches(in: value, range: NSRange(value.startIndex..., in: value)).reversed() {
+                guard let whole = Range(match.range, in: value), let name = Range(match.range(at: 1), in: value) else { continue }
+                let file = value[name].replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;")
+                result.replaceSubrange(whole, with: "<audio src=\"\(file)\" controls preload=\"none\"></audio>")
+            }
+            if result != value,
+               anki("updateNoteFields", ["note": ["id": id, "fields": ["SentenceAudio": result]]]) != nil {
+                changed += 1
+            }
+        }
+        log("note type \(model): sentence audio of \(changed) notes now plays only when tapped")
+    }
+
+    /// The bundled note type's version (notetype/spec.json), marked in each
+    /// template so an older one in Anki can be recognised.
+    static var notetypeVersion: Int {
+        guard let data = try? Data(contentsOf: Adit.notetype.appendingPathComponent("spec.json")),
+              let spec = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return 1 }
+        return spec["version"] as? Int ?? 1
+    }
+    static var notetypeMarker: String { "<!-- adit-notetype \(notetypeVersion) -->" }
 
     /// createModel parameters from the bundled notetype/ folder.
     static func notetypeParams(name: String) -> [String: Any]? {
@@ -199,7 +271,7 @@ final class SetupModel: ObservableObject {
                   let front = read(f), let back = read(b) else { return nil }
             return ["Name": n,
                     "Front": front.replacingOccurrences(of: "/*MARK_JS*/", with: mark),
-                    "Back": back.replacingOccurrences(of: "/*MARK_JS*/", with: mark)]
+                    "Back": notetypeMarker + "\n" + back.replacingOccurrences(of: "/*MARK_JS*/", with: mark)]
         }
         return ["modelName": name, "inOrderFields": fields.compactMap { $0["name"] as? String },
                 "css": css, "isCloze": false, "cardTemplates": cards]

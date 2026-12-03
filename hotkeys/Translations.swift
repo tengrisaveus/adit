@@ -202,6 +202,12 @@ let translations: [String: (it: String, de: String, fr: String)] = [
         ("Adit tiene solo gli ultimi 30 secondi dell’audio del Mac, in memoria; viene salvata solo la frase aggiunta a una scheda. Quando è attivo, macOS mostra l’indicatore di registrazione schermo nella barra dei menu.",
          "Adit behält nur die letzten 30 Sekunden des Mac-Tons im Arbeitsspeicher; gespeichert wird nur der Satz, der auf eine Karte kommt. Solange das an ist, zeigt macOS in der Menüleiste das Symbol für Bildschirmaufnahme.",
          "Adit ne garde que les 30 dernières secondes du son du Mac, en mémoire ; seule la phrase ajoutée à une carte est enregistrée. Tant que c’est activé, macOS affiche l’indicateur d’enregistrement de l’écran dans la barre des menus."),
+    "Read the word with the Mac’s voice": ("Leggi la parola con la voce del Mac", "Wort mit der Mac-Stimme vorlesen", "Lire le mot avec la voix du Mac"),
+    "The word is spoken when the back of the card opens.": ("La parola viene pronunciata quando si apre il retro della scheda.", "Das Wort wird gesprochen, wenn die Rückseite der Karte aufgeht.", "Le mot est prononcé à l’ouverture du verso de la carte."),
+    "On the card the sentence audio does not play by itself; tap its play button. The word needs a Mac voice for its language (System Settings ▸ Accessibility ▸ Spoken Content).":
+        ("Sulla scheda l’audio della frase non parte da solo: tocca il pulsante di riproduzione. Per la parola serve una voce del Mac per la sua lingua (Impostazioni di Sistema ▸ Accessibilità ▸ Contenuti letti ad alta voce).",
+         "Auf der Karte spielt das Satz-Audio nicht von selbst; tippe auf die Wiedergabetaste. Für das Wort braucht es eine Mac-Stimme der Sprache (Systemeinstellungen ▸ Bedienungshilfen ▸ Gesprochene Inhalte).",
+         "Sur la carte, l’audio de la phrase ne se lance pas tout seul : touchez son bouton de lecture. Le mot a besoin d’une voix du Mac pour sa langue (Réglages Système ▸ Accessibilité ▸ Contenu énoncé)."),
     "Sentence audio from the video: listen": ("Audio della frase dal video: ascolta", "Satz-Audio aus dem Video: anhören", "Audio de la phrase depuis la vidéo : écouter"),
     "Adit adds cards to Anki with the AnkiConnect add-on. It creates its own card type and a deck for each language; you don’t need to set anything up in Anki.":
         ("Adit aggiunge le schede ad Anki con il componente AnkiConnect. Crea da sé il proprio tipo di scheda e un mazzo per ogni lingua; in Anki non devi preparare nulla.",

@@ -48,6 +48,9 @@ final class Settings: ObservableObject {
     @Published var pairs: [LanguagePair] { didSet { writeConfig() } }
     @Published var maxWords: Int { didSet { writeConfig() } }
     @Published var notify: Bool { didSet { writeConfig() } }
+    /// Read the word aloud with a macOS voice (WordAudio); Anki plays it when
+    /// the back of the card opens.
+    @Published var wordAudio: Bool { didSet { writeConfig() } }
     /// Keep the Mac's sound in memory and attach the spoken sentence to cards
     /// made from the screen (SystemAudio.swift).
     @Published var videoAudio: Bool {
@@ -80,6 +83,8 @@ final class Settings: ObservableObject {
         pairs = profiles.keys.sorted().map { LanguagePair(id: $0, config: profiles[$0]!) }
         maxWords = config["max_words"] as? Int ?? 20
         notify = config["notify"] as? Bool ?? true
+        let oldAudio = config["audio"] as? [String: Any] ?? [:]  // the 1.0 macOS-voice setting
+        wordAudio = config["word_audio"] as? Bool ?? oldAudio["word"] as? Bool ?? false
         videoAudio = defaults.object(forKey: "videoAudio") as? Bool ?? false
         if language != "auto" && !pairs.contains(where: { $0.id == language }) { language = "auto" }
         loading = false
@@ -113,6 +118,7 @@ final class Settings: ObservableObject {
         if config.isEmpty { config = Adit.defaultConfig }
         config["max_words"] = maxWords
         config["notify"] = notify
+        config["word_audio"] = wordAudio
         config.removeValue(forKey: "audio")  // the old macOS-voice setting
         config["profiles"] = Dictionary(uniqueKeysWithValues: pairs.map { ($0.id, $0.config) })
         if let data = try? JSONSerialization.data(withJSONObject: config,

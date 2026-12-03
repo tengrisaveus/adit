@@ -20,6 +20,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,6 +59,15 @@ LETTER = r"[^\W\d_]"
 NOTIFY = False
 # config.json "max_words": longer sentences are cut to the clause around the word.
 MAX_WORDS = 20
+# config.json "word_audio": the word is read aloud by a macOS voice into
+# WordAudio, which Anki plays when the back of the card opens.
+WORD_AUDIO = False
+
+# Novelty and robotic voices; a natural one of the language is picked instead.
+ODD_VOICES = ("Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Good News",
+              "Jester", "Organ", "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox", "Fred",
+              "Junior", "Kathy", "Ralph", "Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko",
+              "Sandy", "Shelley")
 
 # One line per run, last 50 kept: when the Shortcut is started from Safari's
 # Services menu nothing is visible, so this is the only way to see what
@@ -105,14 +116,69 @@ def out(message):
     sys.exit(0)
 
 
+def voice_for(language):
+    """The best installed macOS voice for a language code ("it"), or None."""
+    try:
+        listing = subprocess.run(["/usr/bin/say", "-v", "?"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    voices = []
+    for line in listing.splitlines():
+        match = re.match(r"^(.+?)\s+([a-z]{2,3})_[A-Za-z0-9]+\s+#", line)
+        if match and match.group(2) == language:
+            voices.append(match.group(1).strip())
+    if not voices:
+        return None
+
+    def rank(name):
+        if "Premium" in name:
+            return 0
+        if "Enhanced" in name:
+            return 1
+        if name.split(" (")[0] in ODD_VOICES:
+            return 4
+        return 2
+    return sorted(voices, key=rank)[0]
+
+
+def speak(text, language, name):
+    """An .m4a file of `text` read aloud, or None (no voice, or it failed)."""
+    text = clean(re.sub(r"<[^>]+>", "", html.unescape(text or "")))
+    voice = voice_for(language) if text else None
+    if not voice:
+        return None
+    folder = tempfile.gettempdir()
+    aiff = os.path.join(folder, name + ".aiff")
+    m4a = os.path.join(folder, name + ".m4a")
+    try:
+        subprocess.run(["/usr/bin/say", "-v", voice, "-o", aiff, text], check=True, timeout=60,
+                       capture_output=True)
+        subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", aiff, m4a], check=True,
+                       timeout=60, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        if os.path.exists(aiff):
+            os.remove(aiff)
+    return m4a if os.path.exists(m4a) else None
+
+
+def click_audio(filename):
+    """Sentence audio that plays only when tapped. A [sound:] tag would be
+    played by Anki as soon as the card side opens; an <audio> element is not,
+    and the card script turns it into a play button."""
+    return f'<audio src="{html.escape(filename)}" controls preload="none"></audio>'
+
+
 def load_config():
-    global NOTIFY, MAX_WORDS
+    global NOTIFY, MAX_WORDS, WORD_AUDIO
     if not os.path.exists(CONFIG_PATH):
         out("No config.json - copy config.example.json to config.json and edit it.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = json.load(f)
     NOTIFY = bool(config.get("notify"))
     MAX_WORDS = int(config.get("max_words", MAX_WORDS))
+    WORD_AUDIO = bool(config.get("word_audio"))
     return config
 
 
@@ -707,14 +773,27 @@ def main():
         fields = {k: v for k, v in fields.items() if k in NEW_FIELDS or k in model_fields}
 
     # Screenshot and the sentence as heard in the video, from the app.
-    for key, field, wrap in (("picture", "Picture", '<img src="{}">'),
-                             ("audio", "SentenceAudio", "[sound:{}]")):
+    # The sentence audio plays only when tapped (click_audio).
+    for key, field, wrap in (("picture", "Picture", lambda f: f'<img src="{html.escape(f)}">'),
+                             ("audio", "SentenceAudio", click_audio)):
         path = extra.get(key)
         if path and os.path.exists(path) and field in model_fields:
             stored = anki(url_anki, "storeMediaFile",
                           filename=os.path.basename(path), path=path).get("result")
             if stored:
-                fields[field] = wrap.format(html.escape(stored))
+                fields[field] = wrap(stored)
+
+    # The word read aloud by a macOS voice, if switched on. A [sound:] tag:
+    # Anki plays it by itself when the back of the card opens.
+    if WORD_AUDIO and "WordAudio" in model_fields and not fields.get("WordAudio"):
+        language = settings_of(argument, profile)["source"]
+        path = speak(fields.get("Word"), language, f"adit-word-{int(time.time() * 1000)}")
+        if path:
+            stored = anki(url_anki, "storeMediaFile",
+                          filename=os.path.basename(path), path=path).get("result")
+            if stored:
+                fields["WordAudio"] = f"[sound:{html.escape(stored)}]"
+            os.remove(path)
 
     response = anki(url_anki, "addNote", note={
         "deckName": profile["deck"],

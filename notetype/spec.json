@@ -1,5 +1,6 @@
 {
   "model": "Refold Sentence Miner: Word Only",
+  "version": 2,
   "renameFields": {
     "Example Sentence": "Sentence",
     "Definitions 1": "Dictionary",
@@ -14,8 +15,8 @@
     {"name": "Definition", "description": "Kısa tanım: 1–3 anlam"},
     {"name": "PartOfSpeech", "description": "noun, transitive verb …"},
     {"name": "Picture", "description": "Videodan ekran görüntüsü"},
-    {"name": "SentenceAudio", "description": "Cümlenin sesi ([sound:…])"},
-    {"name": "WordAudio", "description": "Kelimenin sesi ([sound:…])"},
+    {"name": "SentenceAudio", "description": "Cümlenin sesi (<audio>; kartta yalnızca dokununca çalar)"},
+    {"name": "WordAudio", "description": "Kelimenin sesi ([sound:…]; kartın arkası açılınca çalar)"},
     {"name": "SentenceTranslation", "description": "İsteğe bağlı; kartta dokununca açılır"},
     {"name": "Notes", "description": "Kendi notun, çağrışım"},
     {"name": "Dictionary", "description": "Tam sözlük maddesi (kartta katlanır)"},

@@ -32,6 +32,9 @@ verb form, a small screenshot and, from a video, the line as it was spoken.
   - optional sentence audio from videos: Adit keeps the last 30 seconds of the
     Mac's sound in memory (ScreenCaptureKit) and, when you look a word up, cuts
     the line that was just spoken (the last stretch of speech before a pause).
+    On the card it plays only when you tap its play button, never by itself,
+  - optional word audio: the word read aloud by a macOS voice of its language,
+    played by Anki when the back of the card opens.
 - **Setup assistant and settings** in English, Turkish, Italian, German and
   French (the Mac's language by default).
 
@@ -83,7 +86,8 @@ safari_anki.py    lookup + note building; reads Safari itself via osascript
   dict_record.m   pulls structured XHTML from Apple's dictionaries
   dict_format.py  XHTML -> card HTML + short fields
   italian_forms   Wiktionary index: verb forms, phrases, glosses
-notetype/         Anki note type (fields, 3 card types, CSS) created on setup
+notetype/         Anki note type (fields, 3 card types, CSS) created on setup,
+                  updated in Anki when spec.json's "version" goes up
 assets/           logo pack: app icon, mark, lockup, menu bar template
 tools/            build_forms.py (Wiktionary zip -> SQLite index)
 ```
