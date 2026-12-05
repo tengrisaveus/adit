@@ -13,6 +13,13 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Cocoa
 
+// `--check-screen`: a fresh process sees Screen Recording permission given
+// after Adit started (the running one only sees it after a restart).
+if CommandLine.arguments.contains("--check-screen") {
+    print(CGPreflightScreenCaptureAccess() ? "yes" : "no")
+    exit(0)
+}
+
 Adit.bootstrap()
 
 /// Safari selection -> note, in the language pair the selection belongs to.
@@ -31,11 +38,17 @@ func addSafariSelection() {
             "word": selection.word, "sentence": selection.sentence,
             "url": selection.url, "title": selection.title])
         log("safari \(pair.id): \(result)")
+        Notify.shared.post(Adit.localized(result))
     }
 }
 
 let lookup = Lookup()
 let settings = Settings.shared
+// The card labels are in the app language: a new one updates the note type
+// the next time a card is added.
+NotificationCenter.default.addObserver(forName: Settings.languageChanged, object: nil, queue: .main) { _ in
+    SetupModel.notetypeChecked = false
+}
 
 func registerHotkeys() {
     HotkeyManager.shared.register([
@@ -60,7 +73,7 @@ NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event i
         shiftDown = Date()
         otherKeySinceShift = false
     } else if flags.isEmpty, let start = shiftDown {
-        if !otherKeySinceShift && Date().timeIntervalSince(start) < 0.5 { lookup.trigger() }
+        if settings.shiftLookup && !otherKeySinceShift && Date().timeIntervalSince(start) < 0.5 { lookup.trigger() }
         shiftDown = nil
     } else {
         shiftDown = nil
@@ -70,8 +83,12 @@ NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event i
 final class MenuTarget: NSObject {
     @objc func lookupNow() { lookup.trigger() }
     @objc func addSafari() { addSafariSelection() }
-    @objc func openSettings() { SettingsWindow.shared.show() }
+    /// Before setup is finished once, "Settings" leads back to setup.
+    @objc func openSettings() {
+        if SetupWindow.completed { SettingsWindow.shared.show() } else { SetupWindow.shared.resume() }
+    }
     @objc func openSetup() { SetupWindow.shared.show() }
+    @objc func openTour() { TourWindow.shared.show() }
     @objc func openLog() {
         NSWorkspace.shared.open(Adit.runsLog)
     }
@@ -87,7 +104,7 @@ if let button = statusItem.button {
 func rebuildMenu() {
     let menu = NSMenu()
     let items: [(String, Selector, String)] = [
-        (T("Açılır sözlük", "Popup dictionary"), #selector(MenuTarget.lookupNow), "⇧ Shift"),
+        (T("Açılır sözlük", "Popup dictionary"), #selector(MenuTarget.lookupNow), settings.shiftLookup ? "⇧ Shift" : ""),
         (T("Safari seçimini ekle", "Add Safari selection"), #selector(MenuTarget.addSafari), settings.safariKey.label),
     ]
     for (title, action, key) in items {
@@ -100,23 +117,37 @@ func rebuildMenu() {
                      action: nil, keyEquivalent: "")
     }
     menu.addItem(NSMenuItem.separator())
-    let prefs = NSMenuItem(title: T("Ayarlar…", "Settings…"), action: #selector(MenuTarget.openSettings), keyEquivalent: ",")
-    prefs.target = target
-    menu.addItem(prefs)
-    let setup = NSMenuItem(title: T("Kurulum…", "Setup…"), action: #selector(MenuTarget.openSetup), keyEquivalent: "")
-    setup.target = target
-    menu.addItem(setup)
+    if SetupWindow.completed {
+        let prefs = NSMenuItem(title: T("Ayarlar…", "Settings…"), action: #selector(MenuTarget.openSettings), keyEquivalent: ",")
+        prefs.target = target
+        menu.addItem(prefs)
+        let setup = NSMenuItem(title: T("Kurulum…", "Setup…"), action: #selector(MenuTarget.openSetup), keyEquivalent: "")
+        setup.target = target
+        menu.addItem(setup)
+        let tour = NSMenuItem(title: T("Kısa tur…", "Quick tour…"), action: #selector(MenuTarget.openTour), keyEquivalent: "")
+        tour.target = target
+        menu.addItem(tour)
+    } else {
+        let finish = NSMenuItem(title: T("Kurulumu tamamla…", "Finish setup…"), action: #selector(MenuTarget.openSettings), keyEquivalent: ",")
+        finish.target = target
+        menu.addItem(finish)
+    }
     let logItem = NSMenuItem(title: T("Çalışma kaydını göster", "Show log"), action: #selector(MenuTarget.openLog), keyEquivalent: "")
     logItem.target = target
     menu.addItem(logItem)
     menu.addItem(NSMenuItem.separator())
-    menu.addItem(withTitle: T("Çıkış", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let quit = NSMenuItem(title: T("Çıkış", "Quit"), action: #selector(AppDelegate.quit(_:)), keyEquivalent: "q")
+    quit.target = appDelegate
+    menu.addItem(quit)
     statusItem.menu = menu
 }
 
 settings.onHotkeysChanged = { registerHotkeys() }
 NotificationCenter.default.addObserver(forName: Settings.languageChanged, object: nil, queue: .main) { _ in rebuildMenu() }
+NotificationCenter.default.addObserver(forName: SetupWindow.completedChanged, object: nil, queue: .main) { _ in rebuildMenu() }
 registerHotkeys()
+// Python for the dictionary scripts: the system's, or fetched quietly once.
+PythonRuntime.shared.ensure()
 // Sentence audio from videos: keep the last seconds of sound in memory.
 if settings.videoAudio { SystemAudio.shared.start() }
 
@@ -131,15 +162,19 @@ usr2.setEventHandler { lookup.trigger() }
 usr2.resume()
 
 let app = NSApplication.shared
+let appDelegate = AppDelegate()
+app.delegate = appDelegate
 app.setActivationPolicy(.accessory)
 #if ADIT_TEST
 Snapshot.runIfAsked()
 DispatchQueue.global().async { log("pair options: " + Languages.options().map(\.id).joined(separator: ", ")) }
 #endif
 // Open the setup checklist if anything required is missing (new Mac).
-// `open Adit.app --args --setup` / `--settings` opens a window directly.
+// `open Adit.app --args --setup` / `--settings` / `--tour` opens a window directly.
 DispatchQueue.main.async {
     if CommandLine.arguments.contains("--settings") { SettingsWindow.shared.show() }
-    if CommandLine.arguments.contains("--setup") { SetupWindow.shared.show() } else { SetupWindow.shared.showIfNeeded() }
+    if CommandLine.arguments.contains("--tour") { TourWindow.shared.show(); return }
+    if CommandLine.arguments.contains("--resume-setup") { SetupWindow.shared.show(step: SetupModel.Page.permissions) }
+    else if CommandLine.arguments.contains("--setup") { SetupWindow.shared.show() } else { SetupWindow.shared.showIfNeeded() }
 }
 app.run()

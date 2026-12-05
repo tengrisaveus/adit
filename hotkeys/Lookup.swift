@@ -27,8 +27,8 @@ final class Lookup {
         generation += 1
         let mine = generation
         let anchor = NSEvent.mouseLocation
-        // Front app now, before anything of ours appears: that is the source.
-        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Ekran"
+        // Front app now, before anything of ours appears (the app under the pointer is preferred).
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? T("Ekran", "Screen")
         let clock = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .short)
         // What was just heard, taken at the key press: the line spoken before the pause.
         let heard = Settings.shared.videoAudio ? SystemAudio.shared.snapshot() : nil
@@ -42,10 +42,14 @@ final class Lookup {
             do {
                 let hit = try await ScreenWord.atMouse()
                 guard mine == self.generation else { return }
-                self.current = (hit, hit.profile, "\(app) · \(clock)")
-                await MainActor.run { self.popup.showLoading(at: anchor, word: hit.word) }
+                self.current = (hit, hit.profile, "\(hit.context.appName ?? front) · \(clock)")
+                await MainActor.run {
+                    self.popup.setKind(video: hit.context.isVideo)
+                    self.popup.showLoading(at: anchor, word: hit.word)
+                }
                 self.preview()
-                if let heard { self.cutSentence(heard, generation: mine) }
+                // The spoken sentence only belongs on cards from a video.
+                if let heard, hit.context.isVideo { self.cutSentence(heard, generation: mine) }
             } catch ScreenWord.Failure.permission {
                 await MainActor.run { self.popup.close(); Self.askForScreenRecording() }
             } catch {
@@ -112,6 +116,11 @@ final class Lookup {
             var payload = ["word": current.hit.word, "sentence": current.hit.sentence,
                            "source": current.source, "term": term]
             if let audio, FileManager.default.fileExists(atPath: audio.path) { payload["audio"] = audio.path }
+            // Reading in a browser: the card links to the page instead of a screenshot.
+            if !current.hit.context.isVideo, !current.hit.context.url.isEmpty {
+                payload["url"] = current.hit.context.url
+                payload["title"] = current.hit.context.title
+            }
             if let deck = Settings.shared.pairs.first(where: { $0.id == current.profile })?.deck {
                 SetupModel.ensureAnki(decks: [deck])
             }
@@ -127,10 +136,11 @@ final class Lookup {
             let result = self.runPython(["--json"], profile: current.profile, payload: payload)
             if let picture { try? FileManager.default.removeItem(at: picture) }
             log("lookup add \(current.profile): \(term) -> \(result)")
+            Notify.shared.post(Adit.localized(result))
             DispatchQueue.main.async {
                 let done = result.hasPrefix("Added") || result.hasPrefix("Already")
                 self.popup.setStatus(result.hasPrefix("Added") ? .added
-                                     : result.hasPrefix("Already") ? .already : .failed(result), entry: index)
+                                     : result.hasPrefix("Already") ? .already : .failed(Adit.localized(result)), entry: index)
                 if done { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.popup.close() } }
             }
         }
@@ -151,7 +161,7 @@ final class Lookup {
         alert.informativeText = T("Adit imlecin altındaki kelimeyi ekrandan okuyor. Sistem Ayarları → Gizlilik ve Güvenlik → Ekran ve Sistem Sesi Kaydı'nda Adit'i aç, sonra uygulamayı menüden kapatıp yeniden aç.",
             "Adit reads the word under the pointer from the screen. Turn Adit on in System Settings → Privacy & Security → Screen & System Audio Recording, then quit Adit from its menu and open it again.")
         alert.addButton(withTitle: T("Ayarları aç", "Open Settings"))
-        alert.addButton(withTitle: "Kapat")
+        alert.addButton(withTitle: T("Kapat", "Close"))
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn,
            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
@@ -218,12 +228,27 @@ final class LookupPopup: NSObject {
         model.pair = Self.pairLabel(profile)
         let bold = (entries.first?["Sentence"] ?? "").isEmpty ? sentence : entries.first!["Sentence"]!
         model.sentence = bold
+        model.hint = Self.takeVideoHint(video: model.video)
         model.content = .entries(entries.map { fields in
             PopupEntry(word: fields["Word"] ?? "", pos: Self.plain(fields["PartOfSpeech"] ?? ""),
                        form: Self.plain(fields["Form"] ?? ""), senses: Self.senses(fields["Definition"] ?? ""))
         })
         model.status = [:]
         present()
+    }
+
+    /// Which kind of card "+" makes: from a video or from reading.
+    func setKind(video: Bool) { model.video = video }
+
+    /// The first word from a video, with screenshot or sentence audio off:
+    /// say once that the card could have them. Shown once, ever.
+    static let videoHintKey = "videoExtrasHintShown"
+    private static func takeVideoHint(video: Bool) -> Bool {
+        let settings = Settings.shared
+        guard video, !settings.pictureEnabled || !settings.videoAudio,
+              !UserDefaults.standard.bool(forKey: videoHintKey) else { return false }
+        UserDefaults.standard.set(true, forKey: videoHintKey)
+        return true
     }
 
     func setStatus(_ status: PopupEntry.Status, entry: Int) {
@@ -306,6 +331,9 @@ final class PopupModel: ObservableObject {
     @Published var pair = ""
     @Published var status: [Int: PopupEntry.Status] = [:]
     @Published var audio: URL?
+    @Published var video = false
+    /// Once: a word from a video while screenshot or sentence audio is off.
+    @Published var hint = false
 }
 
 struct PopupView: View {
@@ -337,6 +365,8 @@ struct PopupView: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Self.background))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
         .onChange(of: model.status) { _, _ in resized() }
+        .onChange(of: settings.pictureEnabled) { _, _ in resized() }
+        .onChange(of: settings.videoAudio) { _, _ in resized() }
     }
 
     static let background = Brand.dynamic(light: NSColor(white: 0.97, alpha: 1),
@@ -410,6 +440,7 @@ struct PopupView: View {
     private var footer: some View {
         VStack(spacing: 9) {
             Divider()
+            if model.hint { videoHint }
             HStack(alignment: .bottom, spacing: 14) {
                 Text(Self.sentence(model.sentence)).font(.system(size: 12)).foregroundStyle(.secondary)
                     .lineSpacing(2).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -421,6 +452,11 @@ struct PopupView: View {
                     .buttonStyle(.plain)
                     .help(T("Videodan alınan cümle sesi: dinle", "Sentence audio from the video: listen"))
                 }
+                Image(systemName: model.video ? "film" : "book")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .help(model.video
+                          ? T("Video kartı: ekran görüntüsü ve cümle sesiyle", "Video card: with a screenshot and the sentence audio")
+                          : T("Okuma kartı: görüntüsüz, sayfa bağlantısıyla", "Reading card: no screenshot, with the page link"))
                 Button(action: switchLanguage) {
                     Text(model.pair).font(.system(size: 11, weight: .semibold)).kerning(0.4)
                         .foregroundStyle(.secondary).fixedSize()
@@ -428,6 +464,36 @@ struct PopupView: View {
                 .buttonStyle(.plain)
                 .help(T("Başka dil çiftine geç", "Switch to another language pair"))
             }
+        }
+    }
+
+    /// Once, for a word from a video: what the card could also get.
+    @ObservedObject private var settings = Settings.shared
+
+    @ViewBuilder
+    private var videoHint: some View {
+        let text: String? = switch (settings.pictureEnabled, settings.videoAudio) {
+        case (false, false): T("Videodan eklenen kartlara ekran görüntüsü ve cümle sesi de eklenebilir.",
+                               "Cards from videos can also get a screenshot and the sentence audio.")
+        case (false, true): T("Videodan eklenen kartlara ekran görüntüsü de eklenebilir.",
+                              "Cards from videos can also get a screenshot.")
+        case (true, false): T("Videodan eklenen kartlara cümle sesi de eklenebilir.",
+                              "Cards from videos can also get the sentence audio.")
+        case (true, true): nil
+        }
+        if let text {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "lightbulb").font(.system(size: 12)).foregroundStyle(Brand.amberText)
+                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(T("Ayarlar", "Settings")) {
+                    SettingsWindow.shared.show()
+                    SettingsWindow.shared.select(2)
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Brand.tint))
         }
     }
 

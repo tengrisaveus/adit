@@ -92,6 +92,8 @@ enum Languages {
         let identifier: String
         let name: String
         let languages: [String]
+        /// "Italian - English": the short name older configs store.
+        let shortName: String?
     }
 
     /// Every dictionary macOS can download, from its asset catalog.
@@ -106,14 +108,17 @@ enum Languages {
             guard let id = asset["DictionaryIdentifier"] as? String, seen.insert(id).inserted,
                   let languages = asset["IndexLanguages"] as? [String] else { return nil }
             let name = asset["DictionaryPackageDisplayName"] as? String ?? id
+            let package = (asset["DictionaryPackageName"] as? String)?.replacingOccurrences(of: ".dictionary", with: "")
             return CatalogEntry(identifier: id, name: name,
-                                languages: languages.map { String($0.prefix(while: { $0 != "_" && $0 != "-" })) })
+                                languages: languages.map { String($0.prefix(while: { $0 != "_" && $0 != "-" })) },
+                                shortName: package)
         }
     }()
 
-    /// Display name of a dictionary (identifier or short name).
+    /// Display name of a dictionary (identifier or short name), as
+    /// Dictionary ▸ Settings lists it.
     static func dictionaryName(_ dictionary: String) -> String {
-        catalog.first { $0.identifier == dictionary }?.name ?? dictionary
+        catalog.first { $0.identifier == dictionary || $0.shortName == dictionary }?.name ?? dictionary
     }
 
     /// Thesauri, idioms and the like: not word definitions.
@@ -158,7 +163,7 @@ enum Languages {
     private static func installedOnlyCatalog(_ installed: [String]) -> [CatalogEntry] {
         installed.compactMap { name in
             let codes = name.components(separatedBy: " - ").compactMap(code(forEnglishName:))
-            return codes.isEmpty ? nil : CatalogEntry(identifier: name, name: name, languages: codes)
+            return codes.isEmpty ? nil : CatalogEntry(identifier: name, name: name, languages: codes, shortName: name)
         }
     }
 

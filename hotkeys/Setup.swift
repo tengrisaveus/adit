@@ -8,17 +8,54 @@ import SwiftUI
 final class SetupModel: ObservableObject {
     enum Check: Equatable { case checking, ok, missing, working }
 
-    static var steps: [String] { [T("Başla", "Welcome"), T("Dil", "Language"), "Python", "Anki", T("Sözlükler", "Dictionaries"), T("İzinler", "Permissions"), T("Hazır", "Ready")] }
+    static var steps: [String] { [T("Başla", "Welcome"), T("Tanıtım", "About"), T("Dil", "Language"), "Anki", T("İzinler", "Permissions"), T("Sözlükler", "Dictionaries"), T("Hazır", "Ready")] }
+    /// The steps by name, in the order of `steps`.
+    enum Page {
+        static let welcome = 0, intro = 1, languages = 2, anki = 3, permissions = 4, dictionaries = 5, done = 6
+    }
     static let addonCode = "2055492159"
 
-    @Published var step = 0
-    @Published var python = Check.checking
+    /// Kept across launches, so an unfinished setup opens where it was left.
+    /// ("setupPage": "setupStep" counted the steps before the intro existed.)
+    @Published var step = UserDefaults.standard.integer(forKey: "setupPage") {
+        didSet { UserDefaults.standard.set(step, forKey: "setupPage") }
+    }
     @Published var ankiInstalled = true
     @Published var addonInstalled = true
+    /// AnkiAddon.install() is running / failed (then the manual steps show).
+    @Published var installingAddon = false
+    /// Adit is (re)starting Anki so it loads AnkiConnect.
+    @Published var restartingAnki = false
+    /// The decks in Anki, for "use my own deck".
+    @Published var ankiDecks: [String] = []
+    private var ankiRestarts = 0
+    private var lastAnkiRestart = Date.distantPast
+    private var openedAnki = false
+    @Published var addonFailed = false
+    /// "Already installed" on the why-Anki page: go to the checklist anyway.
+    @Published var ankiWhySkipped = false
     @Published var ankiConnect = Check.checking
     @Published var notetype = Check.checking
     @Published var installed: Set<String> = []
+    /// Apple dictionaries Adit ticked in Dictionary ▸ Settings (macOS downloads them).
+    @Published var turnedOn: Set<String> = []
+    /// Ones Adit could not tick: the user does it in the window that opened.
+    @Published var tickByHand: Set<String> = []
+    /// Apple dictionaries on the dictionary step: Adit turns the missing
+    /// ones on by itself, waits for macOS to download them, then closes
+    /// Dictionary again.
+    enum DictionaryJob: Equatable { case idle, opening, downloading, done }
+    @Published var dictionaryJob = DictionaryJob.idle
+    private var dictionariesTried = false
+
+    /// Apple dictionaries the chosen languages need that are not on the Mac.
+    var missingDictionaries: [String] {
+        var seen = Set<String>()
+        return pairs.flatMap { Languages.missingDictionaries($0, installed: installed) }.filter { seen.insert($0).inserted }
+    }
     @Published var screen = CGPreflightScreenCaptureAccess()
+    /// "Allow" was clicked for Screen Recording: macOS applies it only after a restart.
+    @Published var screenRequested = false
     @Published var accessibility = AXIsProcessTrusted()
 
     // Language step
@@ -33,7 +70,7 @@ final class SetupModel: ObservableObject {
     }
 
     var ready: Bool {
-        python == .ok && ankiConnect == .ok && notetype == .ok && screen && accessibility && !pairs.isEmpty && dictionariesOK
+        ankiConnect == .ok && notetype == .ok && screen && accessibility && !pairs.isEmpty && dictionariesOK
     }
 
     private func main(_ change: @escaping () -> Void) { DispatchQueue.main.async(execute: change) }
@@ -42,14 +79,14 @@ final class SetupModel: ObservableObject {
 
     func checkAll(completion: (() -> Void)? = nil) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let python = Adit.runPython(["-c", "import sqlite3, json; print('ok')"]).output == "ok"
+            PythonRuntime.shared.ensure()
             let installed = Set(Languages.installedDictionaries())
             let options = Languages.options(installed: Array(installed))
             self.main {
-                self.python = python ? .ok : .missing
                 self.installed = installed
                 self.options = options
                 if self.chosen.isEmpty { self.loadLanguages() }
+                self.checkDictionaryJob()
             }
             self.checkAnki()
             self.checkPermissions()
@@ -57,26 +94,105 @@ final class SetupModel: ObservableObject {
         }
     }
 
+    // MARK: decks
+
+    /// Adit's decks, one per language ("Adit::İtalyanca"): created with the note type.
+    func useRecommendedDecks() {
+        Settings.shared.pairs = Settings.shared.pairs.map { var pair = $0; pair.deck = Languages.defaultDeck(pair.source); return pair }
+        checkAnki()
+    }
+
+    /// Cards go into a deck the user already has; starts with their first one.
+    func useOwnDecks() {
+        let recommended = Set(Settings.shared.pairs.map { Languages.defaultDeck($0.source) })
+        let first = ankiDecks.first { !recommended.contains($0) && $0 != "Adit" } ?? ankiDecks.first ?? "Default"
+        Settings.shared.pairs = Settings.shared.pairs.map { var pair = $0; pair.deck = first; return pair }
+        checkAnki()
+    }
+
+    func setDeck(_ deck: String, for id: String) {
+        Settings.shared.pairs = Settings.shared.pairs.map { var pair = $0; if pair.id == id { pair.deck = deck }; return pair }
+        checkAnki()
+    }
+
+    /// "Check again": also lets Adit restart Anki once more.
+    func checkAgain() {
+        ankiRestarts = 0
+        lastAnkiRestart = .distantPast
+        openedAnki = false
+        checkAll()
+    }
+
     func checkPermissions() {
         main {
             self.screen = CGPreflightScreenCaptureAccess()
             self.accessibility = AXIsProcessTrusted()
+            self.restartIfScreenAllowed()
+        }
+    }
+
+    /// Screen Recording only works after Adit restarts, so once the user has
+    /// allowed it Adit restarts by itself and setup comes back at this step.
+    /// Not again right after such a restart, so it can never loop.
+    private func restartIfScreenAllowed() {
+        guard screenRequested, !screen, !CommandLine.arguments.contains("--resume-setup") else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            if Permissions.screenAllowedNow() { self.main { Adit.restart() } }
         }
     }
 
     func checkAnki() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let running = Self.anki("version") != nil
-            let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "net.ankiweb.anki") != nil
-            let addon = FileManager.default.fileExists(atPath: FileManager.default.homeDirectoryForCurrentUser
+            var running = Self.anki("version") != nil
+            var installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "net.ankiweb.anki") != nil
+            #if ADIT_TEST
+            // `--no-anki`: act as a Mac without Anki (the why-Anki page).
+            if CommandLine.arguments.contains("--no-anki") { running = false; installed = false }
+            // `--anki-not-set-up`: Anki is there, the add-on is not.
+            let notSetUp = CommandLine.arguments.contains("--anki-not-set-up")
+            if notSetUp { running = false }
+            #else
+            let notSetUp = false
+            #endif
+            let addon = !notSetUp && FileManager.default.fileExists(atPath: FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/Anki2/addons21/\(Self.addonCode)").path)
             let notetype = running ? self.notetypeReady() : false
+            let decks = running ? (Self.anki("deckNames") as? [String] ?? []).sorted() : []
             self.main {
+                if running { self.ankiDecks = decks }
                 self.ankiInstalled = installed || running
                 self.addonInstalled = addon || running
                 self.ankiConnect = running ? .ok : .missing
                 if self.notetype != .working { self.notetype = running ? (notetype ? .ok : .missing) : .missing }
+                self.startAnkiIfNeeded(connected: running, addon: addon)
             }
+        }
+    }
+
+    /// AnkiConnect is in Anki's add-on folder but does not answer: Anki was
+    /// open when it was added (add-ons load when Anki starts) or Anki is
+    /// closed. On the Anki step Adit then restarts or opens Anki by itself:
+    /// a closed Anki once, a running one at most twice, never in the first
+    /// seconds after it started or while it asks its first-start questions.
+    private func startAnkiIfNeeded(connected: Bool, addon: Bool) {
+        guard step == Page.anki, !connected, addon, ankiInstalled, !installingAddon, !restartingAnki else { return }
+        if let anki = NSRunningApplication.runningApplications(withBundleIdentifier: AnkiAddon.ankiID).first {
+            guard AnkiAddon.hasProfile, ankiRestarts < 2,
+                  Date().timeIntervalSince(lastAnkiRestart) > 45,
+                  Date().timeIntervalSince(anki.launchDate ?? .distantPast) > 15 else { return }
+            ankiRestarts += 1
+        } else {
+            guard !openedAnki else { return }
+            openedAnki = true
+        }
+        lastAnkiRestart = Date()
+        restartingAnki = true
+        log("setup: AnkiConnect not answering, (re)starting Anki")
+        DispatchQueue.global(qos: .userInitiated).async {
+            AnkiAddon.restartAnki()
+            // Anki needs a few seconds to open AnkiConnect's port.
+            for _ in 0..<20 where Self.anki("version") == nil { Thread.sleep(forTimeInterval: 1) }
+            self.main { self.restartingAnki = false; self.checkAnki() }
         }
     }
 
@@ -133,7 +249,6 @@ final class SetupModel: ObservableObject {
 
     // MARK: fixes
 
-    func installPython() { Self.run("/usr/bin/xcode-select", ["--install"]) }
 
     func openAnki(copyCode: Bool) {
         if !ankiInstalled {
@@ -146,15 +261,65 @@ final class SetupModel: ObservableObject {
         }
     }
 
+    /// Fetches AnkiConnect into Anki and restarts Anki; the timer then sees it connect.
+    func installAddon() {
+        installingAddon = true
+        addonFailed = false
+        DispatchQueue.global(qos: .userInitiated).async {
+            let failure = AnkiAddon.install()
+            // Anki needs a few seconds to start and open AnkiConnect's port.
+            Thread.sleep(forTimeInterval: failure == nil ? 4 : 0)
+            self.main {
+                self.installingAddon = false
+                self.addonFailed = failure != nil
+                self.checkAnki()
+            }
+        }
+    }
+
     func copyCode() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(Self.addonCode, forType: .string)
     }
 
-    func openDictionary() {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Dictionary") {
-            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+    /// On the dictionary step: once, turn every missing dictionary on.
+    func turnOnMissingOnce() {
+        guard !dictionariesTried else { return }
+        checkAll {
+            guard !self.dictionariesTried, self.step == Page.dictionaries, !self.missingDictionaries.isEmpty else { return }
+            self.dictionariesTried = true
+            self.turnOnMissing()
         }
+    }
+
+    /// Ticks the missing dictionaries in Dictionary ▸ Settings (in the
+    /// background); macOS downloads them; checkDictionaryJob() closes
+    /// Dictionary when they are all there.
+    func turnOnMissing() {
+        let names = missingDictionaries
+        guard !names.isEmpty else { return }
+        dictionaryJob = .opening
+        DictionaryApp.turnOnEach(names, quietly: true) { ticked in
+            self.turnedOn.formUnion(ticked)
+            self.tickByHand = Set(names).subtracting(ticked)
+            self.dictionaryJob = .downloading
+            NSApp.activate(ignoringOtherApps: true)
+            if self.tickByHand.isEmpty { SetupWindow.shared.bringToFront() }
+            self.checkDictionaryJob()
+        }
+    }
+
+    func turnOn(_ dictionary: String) {
+        tickByHand.remove(dictionary)
+        turnOnMissing()
+    }
+
+    /// Every dictionary there: done, and Dictionary closes if Adit opened it.
+    private func checkDictionaryJob() {
+        guard dictionaryJob == .downloading, missingDictionaries.isEmpty else { return }
+        dictionaryJob = .done
+        DictionaryApp.closeIfOpenedByAdit()
+        log("setup: Apple dictionaries ready")
     }
 
     func createNotetype() {
@@ -185,13 +350,16 @@ final class SetupModel: ObservableObject {
         return true
     }
 
-    private static var notetypeChecked = false
+    /// Set back when the app language changes, so the card labels follow.
+    static var notetypeChecked = false
 
     /// Brings an Adit note type made by an older version up to the bundled
     /// one (templates and CSS), once per launch. Only note types whose
     /// templates are Adit's own ("mc mc-" cards) are touched. Version 2:
     /// sentence audio plays only when tapped, so old notes' [sound:] tags in
-    /// SentenceAudio become <audio> elements.
+    /// SentenceAudio become <audio> elements. Version 3: the source is a
+    /// small "Source" that opens when tapped. Version 4: the labels on the
+    /// cards are in the app language (the marker names it).
     static func updateNotetype(_ model: String) {
         guard !notetypeChecked else { return }
         guard let current = anki("modelTemplates", ["modelName": model]) as? [String: [String: String]],
@@ -253,12 +421,26 @@ final class SetupModel: ObservableObject {
               let spec = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return 1 }
         return spec["version"] as? Int ?? 1
     }
-    static var notetypeMarker: String { "<!-- adit-notetype \(notetypeVersion) -->" }
+    /// The version and the app language the labels were written in: a new
+    /// app language updates the note type too.
+    static var notetypeMarker: String { "<!-- adit-notetype \(notetypeVersion) \(Settings.shared.appLanguage) -->" }
+
+    /// The words on the cards themselves, in the app language: templates
+    /// carry them as [[Dictionary]] and so on.
+    static var notetypeLabels: [String: String] {
+        ["Dictionary": T("Sözlük", "Dictionary"), "Source": T("Kaynak", "Source"),
+         "Translation": T("Çeviri", "Translation"), "Listen": T("Dinle", "Listen"),
+         "Which word?": T("Hangi kelime?", "Which word?"), "Play": T("Oynat", "Play")]
+    }
+
+    private static func labelled(_ text: String) -> String {
+        notetypeLabels.reduce(text) { $0.replacingOccurrences(of: "[[\($1.key)]]", with: $1.value) }
+    }
 
     /// createModel parameters from the bundled notetype/ folder.
     static func notetypeParams(name: String) -> [String: Any]? {
         func read(_ file: String) -> String? {
-            try? String(contentsOf: Adit.notetype.appendingPathComponent(file), encoding: .utf8)
+            (try? String(contentsOf: Adit.notetype.appendingPathComponent(file), encoding: .utf8)).map(labelled)
         }
         guard let specText = read("spec.json"),
               let spec = try? JSONSerialization.jsonObject(with: Data(specText.utf8)) as? [String: Any],
@@ -328,7 +510,9 @@ struct SetupView: View {
             header
             ScrollView {
                 VStack(spacing: 14) { page }
-                    .padding(.horizontal, 44).padding(.top, 26).padding(.bottom, 20)
+                    .padding(.horizontal, 44)
+                    .padding(.top, model.step == SetupModel.Page.intro ? 12 : 26)
+                    .padding(.bottom, model.step == SetupModel.Page.intro ? 12 : 20)
                     .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -338,9 +522,9 @@ struct SetupView: View {
         .frame(width: 560, height: 600)
         .onReceive(timer) { _ in
             switch model.step {
-            case 3: model.checkAnki()
-            case 4: model.checkAll()
-            case 5: model.checkPermissions()
+            case SetupModel.Page.anki: model.checkAnki()
+            case SetupModel.Page.permissions: model.checkPermissions()
+            case SetupModel.Page.dictionaries: model.checkAll()
             default: break
             }
         }
@@ -380,40 +564,55 @@ struct SetupView: View {
             if model.step > 0 {
                 Button(T("Geri", "Back")) { model.step -= 1 }.buttonStyle(.borderless).foregroundStyle(.secondary)
             }
-            if [2, 3, 4].contains(model.step) {
-                Button(T("Yeniden kontrol et", "Check again")) { model.checkAll() }
+            if showsWhyAnki {
+                Button(T("Zaten kurulu", "Already installed")) { model.ankiWhySkipped = true; model.checkAll() }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+            } else if [SetupModel.Page.anki, SetupModel.Page.dictionaries].contains(model.step) {
+                Button(T("Yeniden kontrol et", "Check again")) { model.checkAgain() }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
                     .keyboardShortcut("r")
             }
             Spacer()
-            if model.step == 5 {
-                Button(T("Atla", "Skip")) { model.step = 6 }.buttonStyle(.borderless).foregroundStyle(.secondary)
+            if model.step == SetupModel.Page.permissions {
+                Button(T("Atla", "Skip")) { model.step = SetupModel.Page.dictionaries }.buttonStyle(.borderless).foregroundStyle(.secondary)
             }
-            Button(model.step == 6 ? T("Bitir", "Finish") : T("Devam", "Continue")) { next() }
-                .buttonStyle(.borderedProminent).tint(Brand.amber)
-                .controlSize(.large)
-                .foregroundStyle(Color(nsColor: Brand.ink))
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canContinue)
+            if showsWhyAnki {
+                Button(T("Anki’yi indir", "Download Anki")) { model.openAnki(copyCode: false) }
+                    .buttonStyle(.borderedProminent).tint(Brand.amber)
+                    .controlSize(.large)
+                    .foregroundStyle(Color(nsColor: Brand.ink))
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button(model.step == SetupModel.Page.done ? T("Bitir", "Finish") : T("Devam", "Continue")) { next() }
+                    .buttonStyle(.borderedProminent).tint(Brand.amber)
+                    .controlSize(.large)
+                    .foregroundStyle(Color(nsColor: Brand.ink))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canContinue)
+            }
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
     }
 
+    /// Anki step, Anki not on this Mac: first say why Adit needs it.
+    private var showsWhyAnki: Bool {
+        model.step == SetupModel.Page.anki && !model.ankiInstalled && model.ankiConnect != .checking && !model.ankiWhySkipped
+    }
+
     private var canContinue: Bool {
         switch model.step {
-        case 1: return !model.chosen.isEmpty
-        case 2: return model.python == .ok
-        case 3: return model.notetype == .ok
-        case 5: return model.screen && model.accessibility
+        case SetupModel.Page.languages: return !model.chosen.isEmpty
+        case SetupModel.Page.anki: return model.notetype == .ok
+        case SetupModel.Page.permissions: return model.screen && model.accessibility
         default: return true
         }
     }
 
     private func next() {
         switch model.step {
-        case 0: UserDefaults.standard.set(settings.appLanguage, forKey: UILanguage.key)
-        case 1: model.applyLanguages()
-        case 6: close(); return
+        case SetupModel.Page.welcome: UserDefaults.standard.set(settings.appLanguage, forKey: UILanguage.key)
+        case SetupModel.Page.languages: model.applyLanguages()
+        case SetupModel.Page.done: SetupWindow.completed = true; close(); TourWindow.shared.show(); return
         default: break
         }
         model.step += 1
@@ -422,12 +621,12 @@ struct SetupView: View {
     @ViewBuilder
     private var page: some View {
         switch model.step {
-        case 0: welcomePage
-        case 1: languagePage
-        case 2: pythonPage
-        case 3: ankiPage
-        case 4: dictionaryPage
-        case 5: permissionPage
+        case SetupModel.Page.welcome: welcomePage
+        case SetupModel.Page.intro: IntroPage()
+        case SetupModel.Page.languages: languagePage
+        case SetupModel.Page.anki: ankiPage
+        case SetupModel.Page.permissions: permissionPage
+        case SetupModel.Page.dictionaries: dictionaryPage
         default: donePage
         }
     }
@@ -491,7 +690,7 @@ struct SetupView: View {
         .frame(width: 18, height: 18)
     }
 
-    // MARK: 1 · Dil
+    // MARK: 2 · Dil
 
     private var languagePage: some View {
         VStack(spacing: 14) {
@@ -569,34 +768,95 @@ struct SetupView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: 2 · Python
+    // MARK: 3 · Anki
 
-    private var pythonPage: some View {
-        VStack(spacing: 14) {
-            intro("terminal", T("Önce Python 3’ü kuralım", "First, let’s install Python 3"),
-                  T("Adit’in sözlük araçları Python ile çalışır. macOS bunu Apple Komut Satırı Araçları ile kurar; birkaç dakika sürebilir.", "Adit’s dictionary tools run on Python. macOS installs it with Apple’s Command Line Tools; this can take a few minutes."))
-            switch model.python {
-            case .ok:
-                StatusPill(text: T("Python 3 hazır", "Python 3 is ready"), kind: .ok, icon: "checkmark")
-            case .missing:
-                StatusPill(text: T("Python 3 bulunamadı", "Python 3 not found"), kind: .warn, icon: "exclamationmark.triangle")
-                Button(T("Yükle", "Install")) { model.installPython() }
-                    .buttonStyle(.borderedProminent).tint(Brand.amber).controlSize(.large)
-                    .foregroundStyle(Color(nsColor: Brand.ink))
-                Text(T("macOS bir onay penceresi gösterecek; “Yükle”yi seç.", "macOS will show a prompt; choose “Install”.")).font(.caption).foregroundStyle(.secondary)
-            default:
-                ProgressView().controlSize(.small)
+    @ViewBuilder
+    private var ankiPage: some View {
+        if showsWhyAnki { whyAnkiPage } else { ankiSteps }
+    }
+
+    /// Design: "Kurulum 3 · Neden Anki". Adit finds → card → Anki asks, and three reasons.
+    private var whyAnkiPage: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                flowNode(T("Adit bulur", "Adit finds"), tinted: true) { AditMark(size: 28) }
+                flowArrow
+                flowNode(T("Kart olur", "Becomes a card")) { Image(systemName: "text.rectangle") }
+                flowArrow
+                flowNode(T("Anki sorar", "Anki asks")) { Image(systemName: "rectangle.on.rectangle") }
+            }
+            Text(T("Öğrendiğin kelimeler Anki’de kalır", "The words you learn stay in Anki"))
+                .font(.system(size: 24, weight: .semibold)).multilineTextAlignment(.center)
+            Text(T("Adit kelimeyi bulup kart yapar. Kartları saklayan ve sana tekrar ettiren Anki’dir; bu yüzden ikisi birlikte çalışır.",
+                   "Adit finds the word and makes a card. Anki keeps your cards and has you review them, so the two work together."))
+                .font(.system(size: 14)).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 410)
+                .fixedSize(horizontal: false, vertical: true)
+            GroupBox {
+                VStack(alignment: .leading, spacing: 0) {
+                    reason("clock", T("Unutmadan hemen önce sorar", "It asks just before you forget"),
+                           T("Bildiğin kartın arası uzar, zorlandığın kart daha sık gelir.",
+                             "Cards you know come back later; the hard ones come back sooner.")) {
+                        HStack(spacing: 4) {
+                            ForEach([T("1 gün", "1 day"), T("4 gün", "4 days"), T("2 hafta", "2 weeks"), T("2 ay", "2 months")], id: \.self) {
+                                Text($0).font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6).padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                            }
+                        }
+                        .padding(.top, 3)
+                    }
+                    Divider()
+                    reason("iphone", T("Telefonda da tekrar edersin", "Review on your phone too"),
+                           T("Ücretsiz AnkiWeb hesabıyla kartların telefonuna da gelir.",
+                             "With a free AnkiWeb account your cards reach your phone as well.")) { EmptyView() }
+                    Divider()
+                    reason("gift", T("Ücretsiz ve açık kaynak", "Free and open source"),
+                           T("Anki’yi bir kez kurman yeterli; gerisini Adit hazırlar.",
+                             "Install Anki once; Adit prepares the rest.")) { EmptyView() }
+                }
             }
         }
     }
 
-    // MARK: 3 · Anki
+    private func flowNode<Icon: View>(_ title: String, tinted: Bool = false, @ViewBuilder icon: () -> Icon) -> some View {
+        VStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 13)
+                .fill(tinted ? AnyShapeStyle(Brand.tint) : AnyShapeStyle(Color(nsColor: .controlBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(tinted ? 0 : 0.1), lineWidth: 0.5))
+                .frame(width: 52, height: 52)
+                .overlay(icon().font(.system(size: 22)).foregroundStyle(Brand.amberText))
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(width: 92)
+    }
 
-    private var ankiPage: some View {
+    private var flowArrow: some View {
+        Image(systemName: "arrow.right").font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.tertiary).padding(.bottom, 18)
+    }
+
+    private func reason<Extra: View>(_ icon: String, _ title: String, _ text: String,
+                                     @ViewBuilder extra: () -> Extra) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            RoundedRectangle(cornerRadius: 8).fill(Brand.tint).frame(width: 28, height: 28)
+                .overlay(Image(systemName: icon).font(.system(size: 14, weight: .medium)).foregroundStyle(Brand.amberText))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).fontWeight(.semibold)
+                Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                extra()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 8)
+    }
+
+    private var ankiSteps: some View {
         VStack(spacing: 14) {
             intro("rectangle.on.rectangle", T("Anki’yi bağlayalım", "Let’s connect Anki"),
-                  T("Adit kartları Anki’ye AnkiConnect eklentisiyle ekler. Kart tipini ve her dil için bir desteyi Adit kendisi oluşturur; Anki’de bir şey hazırlaman gerekmez.",
-                    "Adit adds cards to Anki with the AnkiConnect add-on. It creates its own card type and a deck for each language; you don’t need to set anything up in Anki."))
+                  T("Adit kartları Anki’ye kendisi ekler. Gereken eklentiyi ve kart tipini de Adit kurar.",
+                    "Adit adds the cards to Anki itself, and sets up the add-on and card type it needs."))
             GroupBox {
                 VStack(spacing: 0) {
                     checkRow("Anki", done: model.ankiInstalled, current: !model.ankiInstalled) {
@@ -604,12 +864,22 @@ struct SetupView: View {
                         else { Button(T("Anki’yi indir", "Download Anki")) { model.openAnki(copyCode: false) } }
                     }
                     Divider()
-                    checkRow(T("AnkiConnect eklentisi", "AnkiConnect add-on"), done: model.ankiConnect == .ok,
+                    checkRow(T("Anki’yi ayarla", "Set up Anki"), done: model.ankiConnect == .ok,
                              current: model.ankiInstalled && model.ankiConnect != .ok) {
                         if model.ankiConnect == .ok { StatusPill(text: T("Bağlı", "Connected")) }
                         else if !model.ankiInstalled { EmptyView() }
-                        else if model.addonInstalled { Button(T("Anki’yi aç", "Open Anki")) { model.openAnki(copyCode: false) } }
-                        else { Button(T("Anki’yi aç (kodu kopyala)", "Open Anki (copy code)")) { model.openAnki(copyCode: true) } }
+                        else if model.installingAddon || model.restartingAnki {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text(model.installingAddon ? T("Kuruluyor…", "Installing…") : T("Anki yeniden başlatılıyor…", "Restarting Anki…"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        else if model.addonInstalled {
+                            let running = !NSRunningApplication.runningApplications(withBundleIdentifier: AnkiAddon.ankiID).isEmpty
+                            Button(running ? T("Anki’yi yeniden başlat", "Restart Anki") : T("Anki’yi aç", "Open Anki")) { model.installAddon() }
+                        }
+                        else { Button(T("Ayarla", "Set up")) { model.installAddon() } }
                     }
                     Divider()
                     checkRow(T("Not tipi ve desteler", "Note type and decks"), done: model.notetype == .ok,
@@ -618,15 +888,18 @@ struct SetupView: View {
                         case (.ok, .ok): StatusPill(text: T("Hazır", "Ready"))
                         case (.ok, .working): ProgressView().controlSize(.small)
                         case (.ok, _): Button(T("Oluştur", "Create")) { model.createNotetype() }
-                        default: Text(T("Eklentiden sonra", "After the add-on")).font(.caption).foregroundStyle(.secondary)
+                        default: Text(T("Anki ayarlanınca", "Once Anki is set up")).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .opacity(model.ankiConnect == .ok ? 1 : 0.55)
                 }
             }
-            if model.ankiInstalled && !model.addonInstalled {
+            if model.ankiConnect == .ok && !settings.pairs.isEmpty { deckChoice }
+            if model.ankiInstalled && !model.addonInstalled && model.addonFailed {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
+                        Text(T("Eklenti kendiliğinden kurulamadı.", "The add-on could not be installed by itself."))
+                            .foregroundStyle(Brand.amberText)
                         Text(LocalizedStringKey(T("Anki’de **Araçlar ▸ Eklentiler ▸ Eklenti Al** yolunu aç,", "In Anki, open **Tools ▸ Add-ons ▸ Get Add-ons**,")))
                         Text(T("şu kodu yapıştır ve Anki’yi yeniden başlat.", "paste this code and restart Anki."))
                     }
@@ -642,9 +915,47 @@ struct SetupView: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
                 }
             } else if model.ankiConnect != .ok && model.addonInstalled && model.ankiInstalled {
-                Text(T("Adit çalışırken Anki’nin açık olması gerekiyor.", "Anki needs to be open while Adit is running.")).font(.callout).foregroundStyle(.secondary)
+                Text(T("Eklenti, Anki yeniden açılınca çalışır. Anki açık kalmalı.", "The add-on starts when Anki reopens. Keep Anki open."))
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Recommended: Adit's own deck per language. Or the user's own decks.
+    private var deckChoice: some View {
+        let own = settings.pairs.contains { $0.deck != Languages.defaultDeck($0.source) }
+        let example = settings.pairs.first.map { Languages.defaultDeck($0.source) } ?? "Adit"
+        let choice = Binding<Bool>(get: { own }, set: { $0 ? model.useOwnDecks() : model.useRecommendedDecks() })
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(T("Kartların destesi", "Cards go to")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Spacer()
+                Picker("", selection: choice) {
+                    Text(T("Adit destesi (önerilen)", "Adit deck (recommended)")).tag(false)
+                    Text(T("Kendi destem", "My own deck")).tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            if own {
+                ForEach(settings.pairs) { pair in
+                    HStack {
+                        Text(Languages.name(pair.source)).font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Menu(pair.deck) {
+                            ForEach(Array(Set(model.ankiDecks + [pair.deck])).sorted(), id: \.self) { deck in
+                                Button(deck) { model.setDeck(deck, for: pair.id) }
+                            }
+                        }
+                        .fixedSize()
+                    }
+                }
+            } else {
+                Text(T("Adit her dil için ayrı bir deste kurar: ", "Adit sets up a deck for each language: ") + example)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A step row: dot (done / current / waiting), title, trailing control.
@@ -670,12 +981,13 @@ struct SetupView: View {
         .padding(.horizontal, 6)
     }
 
-    // MARK: 4 · Sözlükler
+    // MARK: 5 · Sözlükler
 
     private var dictionaryPage: some View {
         VStack(spacing: 14) {
             intro("book", T("Sözlükleri hazırlayalım", "Let’s get the dictionaries ready"),
-                  T("macOS sözlükleri ve Wiktionary verisi çevrimdışı çalışır. İndirme arka planda sürer; beklemeden devam edebilirsin.", "macOS dictionaries and Wiktionary data work offline. Downloads continue in the background; you can go on without waiting."))
+                  T("macOS sözlükleri ve Wiktionary verisi çevrimdışı çalışır. Adit gerekenleri kendisi açar ve indirir.", "macOS dictionaries and Wiktionary data work offline. Adit turns on and downloads what’s needed by itself."))
+            dictionaryBanner
             ForEach(settings.pairs) { pair in
                 GroupBox {
                     VStack(spacing: 0) {
@@ -688,11 +1000,17 @@ struct SetupView: View {
                                 let title = Languages.dictionaryName(name)
                                 checkRow("Apple · \(title)", done: ok, current: !ok) {
                                     if ok { StatusPill(text: T("Hazır", "Ready")) }
-                                    else { Button(T("Sözlük’ü aç", "Open Dictionary")) { model.openDictionary() } }
+                                    else if model.turnedOn.contains(name) || (model.dictionaryJob == .opening && !model.tickByHand.contains(name)) {
+                                        HStack(spacing: 6) {
+                                            ProgressView().controlSize(.small)
+                                            Text(model.dictionaryJob == .opening ? T("Açılıyor…", "Turning on…") : T("İndiriliyor…", "Downloading…"))
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    } else { Button(T("Aç", "Turn on")) { model.turnOn(name) } }
                                 }
-                                if !ok {
-                                    Text(T("Sözlük uygulamasında Sözlük ▸ Ayarlar’ı (⌘,) aç ve “{name}” kutusunu işaretle. macOS indirince burada ✓ olur.",
-                                           "In the Dictionary app, open Dictionary ▸ Settings (⌘,) and tick “{name}”. Once macOS downloads it, it shows ✓ here.")
+                                if !ok && model.tickByHand.contains(name) {
+                                    Text(T("Açılan Sözlük ayarlarında “{name}” kutusunu işaretle.",
+                                           "In the Dictionary settings that opened, tick “{name}”.")
                                         .replacingOccurrences(of: "{name}", with: title))
                                         .font(.caption).foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -712,7 +1030,48 @@ struct SetupView: View {
         .onAppear {
             for pair in settings.pairs where pair.wiktionary { wiktionary.fetchSize(pair) }
             wiktionary.downloadMissing(settings.pairs)
+            model.turnOnMissingOnce()
         }
+    }
+
+    /// What Adit is doing with the Apple dictionaries, in words.
+    @ViewBuilder
+    private var dictionaryBanner: some View {
+        let byHand = !model.tickByHand.subtracting(model.installed).isEmpty
+        let wiktionaryBusy = settings.pairs.contains { $0.wiktionary && wiktionary.isBusy($0) }
+        switch model.dictionaryJob {
+        case .idle:
+            if wiktionaryBusy {
+                banner(progress: true, T("Wiktionary verisi indiriliyor. Beklemeden devam edebilirsin.",
+                                         "Wiktionary data is downloading. You can go on without waiting."))
+            }
+        case .opening:
+            banner(progress: true, T("Apple sözlükleri ayarlanıyor. Sözlük uygulaması arkada açıldı; dokunmana gerek yok.",
+                                     "Setting up the Apple dictionaries. Dictionary opened in the background; you don’t need to touch it."))
+        case .downloading where byHand:
+            banner(icon: "hand.point.up.left", T("Açılan Sözlük ayarlarında işaretli olmayan kutuyu işaretle. Gerisini Adit halleder.",
+                                                 "In the Dictionary settings that opened, tick the box that isn’t ticked. Adit does the rest."))
+        case .downloading:
+            banner(progress: true, T("Apple sözlükleri ayarlanıyor: macOS indiriyor. Bitince Sözlük uygulamasını Adit kapatır; beklemeden devam edebilirsin.",
+                                     "Setting up the Apple dictionaries: macOS is downloading them. When it’s done Adit closes Dictionary; you can go on without waiting."))
+        case .done where wiktionaryBusy:
+            banner(progress: true, T("Apple sözlükleri hazır. Wiktionary verisi hâlâ indiriliyor.",
+                                     "The Apple dictionaries are ready. Wiktionary data is still downloading."))
+        case .done:
+            banner(icon: "checkmark.circle.fill", T("Sözlükler yüklendi. Sözlük uygulaması kapatıldı.",
+                                                    "The dictionaries are installed. Dictionary was closed."))
+        }
+    }
+
+    private func banner(progress: Bool = false, icon: String? = nil, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            if progress { ProgressView().controlSize(.small) }
+            if let icon { Image(systemName: icon).foregroundStyle(icon.hasPrefix("checkmark") ? Color.green : Brand.amberText) }
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Brand.tint))
     }
 
     private func wiktionaryRow(_ pair: LanguagePair) -> some View {
@@ -738,15 +1097,27 @@ struct SetupView: View {
         }
     }
 
-    // MARK: 5 · İzinler
+    // MARK: 4 · İzinler
 
     private var permissionPage: some View {
         VStack(spacing: 14) {
-            intro("hand.raised", T("Son olarak iki izin", "Finally, two permissions"),
+            intro("hand.raised", T("İki izin", "Two permissions"),
                   T("macOS Sistem Ayarları’nı açar. İzni verdikten sonra buraya dönmen yeter.", "This opens macOS System Settings. Come back here once you’ve allowed it."))
             permissionCard(T("Ekran kaydı", "Screen Recording"), required: true, granted: model.screen,
-                           text: T("Sözlük penceresi için imlecin altındaki kelimeyi okur ve karta ekran görüntüsü ekler.", "Reads the word under the pointer for the dictionary popup and adds a screenshot to the card."),
-                           action: Permissions.requestScreen)
+                           text: T("Shift’e basınca imlecin altındaki kelimeyi ekrandan okur; sözlük bu izin olmadan çalışmaz. Kartın ekran görüntüsü ve cümle sesi de aynı izni kullanır; ikisi de isteğe bağlıdır, Ayarlar’dan açılıp kapatılır.", "Reads the word under the pointer from the screen when you press Shift; the dictionary can’t work without it. The card screenshot and sentence audio use the same permission; both are optional and can be turned on or off in Settings."),
+                           action: { model.screenRequested = true; Permissions.requestScreen() })
+            if model.screenRequested && !model.screen {
+                HStack(spacing: 10) {
+                    Text(T("İzni verince Adit kendini yeniden açar; macOS izni ancak o zaman uygular.",
+                           "Once you allow it, Adit reopens by itself; macOS only applies the permission then."))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(T("Şimdi yeniden aç", "Reopen now")) { Adit.restart() }
+                        .buttonStyle(.borderless).font(.caption)
+                }
+                .padding(.horizontal, 6)
+            }
             permissionCard(T("Erişilebilirlik", "Accessibility"), required: true, granted: model.accessibility,
                            text: T("Shift’e basınca kelimeyi aramak için.", "To look up a word when you press Shift."),
                            action: Permissions.requestAccessibility)
@@ -840,7 +1211,33 @@ final class SetupWindow {
     let model = SetupModel()
     private var window: NSWindow?
 
-    func show() {
+    var isOpen: Bool { window?.isVisible == true || window?.isMiniaturized == true }
+
+    func bringToFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Setup was finished once ("Finish", or everything was already set up).
+    /// Until then Adit offers no Settings: setup opens again where it was left.
+    static var completed: Bool {
+        get { UserDefaults.standard.bool(forKey: "setupCompleted") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "setupCompleted")
+            NotificationCenter.default.post(name: completedChanged, object: nil)
+        }
+    }
+    static let completedChanged = Notification.Name("AditSetupCompletedChanged")
+
+    /// Back to the unfinished setup, at the step it was left on.
+    func resume() {
+        if isOpen { DockIcon.reopen(); NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil) }
+        else { show(step: min(model.step, SetupModel.steps.count - 1)) }
+    }
+
+    var waitingForScreenPermission: Bool { isOpen && model.screenRequested && !model.screen }
+
+    func show(step: Int = 0) {
         if window == nil {
             let view = SetupView(model: model) { [weak self] in self?.window?.close() }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
@@ -853,20 +1250,26 @@ final class SetupWindow {
             window.titleVisibility = .hidden
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
-            window.center()
             self.window = window
         }
-        model.step = 0
+        model.step = step
         model.checkAll()
+        window?.centerWhenShown()
+        if let window { DockIcon.show(window, hintOnClose: true) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Quietly check at launch; open the window only if something required is missing.
+    /// At launch: an unfinished setup opens again where it was left. Otherwise
+    /// check quietly and open only if something required is missing (a Mac
+    /// set up before "completed" existed counts as finished once it is ready).
     func showIfNeeded() {
+        if !Self.completed && model.step > 0 { resume(); return }
         model.checkAll()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            if !self.model.ready { self.show() }
+            if self.model.ready { if !Self.completed { Self.completed = true } }
+            else if !Self.completed { self.resume() }
+            else { self.show() }
         }
     }
 }

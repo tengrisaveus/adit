@@ -37,14 +37,34 @@ app: $(SOURCES)
 test-app: $(SOURCES)
 	$(call build_app,build/AditTest.app,-D ADIT_TEST,local.adit.test,Adit Test)
 
-# Disk image to send to someone: Adit.app, a link to Applications, a read-me.
+# Disk image: Adit.app and Applications on the designed background. $(1): output path.
+define build_dmg
+	tools/make_dmg.sh build/Adit.app "$(1)"
+endef
+
+# The DMG window's background picture, from tools/dmg_background.swift.
+dmg-background:
+	swift tools/dmg_background.swift assets/dmg
+
+# Disk image to send to someone.
 dmg: app
-	rm -rf build/dmg dist/Adit.dmg
-	mkdir -p build/dmg dist
-	cp -R build/Adit.app build/dmg/
-	ln -s /Applications build/dmg/Applications
-	cp hotkeys/OKU-BENI.txt "build/dmg/Read Me - Önce Oku.txt"
-	hdiutil create -volname Adit -srcfolder build/dmg -ov -format UDZO dist/Adit.dmg
+	$(call build_dmg,dist/Adit.dmg)
+
+# A brand-new Mac to try Adit on: a clean macOS VM (Tart) with no Anki, no
+# extra dictionaries, no Python. Each run starts from the untouched base
+# image; the DMG of the current source is in the shared folder "adit"
+# (Finder ▸ Go ▸ /Volumes/My Shared Files/adit). Once: make vm-base.
+VM_IMAGE := ghcr.io/cirruslabs/macos-tahoe-vanilla:26.6.2
+
+vm-base:
+	tart clone $(VM_IMAGE) adit-base
+
+fresh-mac: app
+	$(call build_dmg,build/vm/Adit.dmg)
+	-tart stop adit-fresh 2>/dev/null
+	-tart delete adit-fresh 2>/dev/null
+	tart clone adit-base adit-fresh
+	tart run adit-fresh --dir=adit:build/vm
 
 open-app: app
 	open build/Adit.app
@@ -55,4 +75,4 @@ open-test: test-app
 clean:
 	rm -rf dict_record build dist
 
-.PHONY: app test-app dmg open-app open-test clean
+.PHONY: dmg-background app test-app dmg vm-base fresh-mac open-app open-test clean

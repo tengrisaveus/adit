@@ -124,8 +124,41 @@ enum Permissions {
         }
     }
 
+    /// Whether Screen Recording is allowed now, asked from a new process
+    /// (this one keeps the answer it had at launch).
+    static func screenAllowedNow() -> Bool {
+        guard let executable = Bundle.main.executableURL else { return false }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = executable
+        process.arguments = ["--check-screen"]
+        process.standardOutput = pipe
+        guard (try? process.run()) != nil else { return false }
+        process.waitUntilExit()
+        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "yes"
+    }
+
     static func requestAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+}
+
+extension NSWindow {
+    /// Into the middle of the screen, once the content has its size.
+    /// (center() on a new window runs before SwiftUI sizes it, which put
+    /// the window's left edge in the middle.) Only while it is not on
+    /// screen, so a window the user moved stays where it is.
+    func centerWhenShown() {
+        guard !isVisible else { return }
+        if let content = contentViewController?.view {
+            content.layoutSubtreeIfNeeded()
+            let fitting = content.fittingSize
+            if fitting.width > 0, fitting.height > 0 { setContentSize(fitting) }
+        }
+        let visible = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        setFrameOrigin(NSPoint(x: (visible.midX - frame.width / 2).rounded(),
+                               y: (visible.midY - frame.height / 2).rounded()))
     }
 }

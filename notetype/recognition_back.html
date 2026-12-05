@@ -29,7 +29,7 @@
 {{/Form}}
 {{#SentenceTranslation}}
   <details class="mc-translation">
-    <summary>Çeviri</summary>
+    <summary>[[Translation]]</summary>
     <div>{{SentenceTranslation}}</div>
   </details>
 {{/SentenceTranslation}}
@@ -44,13 +44,16 @@
 
 {{#Dictionary}}
   <details class="mc-dict"{{^Definition}} open{{/Definition}}>
-    <summary>Sözlük</summary>
+    <summary>[[Dictionary]]</summary>
     <div class="mc-dict-body">{{Dictionary}}</div>
   </details>
 {{/Dictionary}}
 
 {{#Source}}
-  <div class="mc-source">{{Source}}</div>
+  <details class="mc-source">
+    <summary>[[Source]]</summary>
+    <div>{{Source}}</div>
+  </details>
 {{/Source}}
 </div>
 
