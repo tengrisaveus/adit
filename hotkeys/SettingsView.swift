@@ -41,9 +41,9 @@ final class SettingsWindow {
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.toolbarStyle = .preference
             window.isReleasedWhenClosed = false
-            window.center()
             self.window = window
         }
+        window?.centerWhenShown()
         if let window { DockIcon.show(window) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)

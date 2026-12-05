@@ -333,7 +333,7 @@ let translations: [String: (it: String, de: String, fr: String)] = [
     "Adit tour": ("Tour di Adit", "Adit-Tour", "Visite d’Adit"),
     "SETUP COMPLETE": ("CONFIGURAZIONE COMPLETATA", "EINRICHTUNG ABGESCHLOSSEN", "CONFIGURATION TERMINÉE"),
     "Adit is ready.": ("Adit è pronto.", "Adit ist bereit.", "Adit est prêt."),
-    "Adit runs in the menu bar. Let’s try adding your first word in a short tour, using a video with Italian subtitles.": ("Adit funziona nella barra dei menu. Proviamo ad aggiungere la tua prima parola con un breve tour, usando un video con sottotitoli italiani.", "Adit läuft in der Menüleiste. Probieren wir in einer kurzen Tour dein erstes Wort aus – mit einem Video mit italienischen Untertiteln.", "Adit fonctionne dans la barre des menus. Essayons d’ajouter ton premier mot dans une courte visite, avec une vidéo sous-titrée en italien."),
+    "Adit runs in the menu bar. Let’s try adding your first word in a short tour.": ("Adit funziona nella barra dei menu. Proviamo ad aggiungere la tua prima parola con un breve tour.", "Adit läuft in der Menüleiste. Probieren wir in einer kurzen Tour dein erstes Wort aus.", "Adit fonctionne dans la barre des menus. Essayons d’ajouter ton premier mot dans une courte visite."),
     "Start the tour": ("Inizia il tour", "Tour starten", "Commencer la visite"),
     "STEP 1 / 4": ("PASSO 1 / 4", "SCHRITT 1 / 4", "ÉTAPE 1 / 4"),
     "STEP 2 / 4": ("PASSO 2 / 4", "SCHRITT 2 / 4", "ÉTAPE 2 / 4"),

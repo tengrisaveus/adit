@@ -146,9 +146,10 @@ final class TourWindow {
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: .darkAqua)
-            window.center()
+            window.setContentSize(size)
             self.window = window
         }
+        window?.centerWhenShown()
         model.prepare()
         model.go(step)
         listenForShift()
@@ -217,8 +218,8 @@ struct TourView: View {
         switch model.step {
         case 0:
             return Copy(label: T("KURULUM TAMAMLANDI", "SETUP COMPLETE"), title: T("Adit kullanıma hazır.", "Adit is ready."),
-                        body: T("Adit menü çubuğunda çalışıyor. Kısa bir turla ilk kelimeni eklemeyi deneyelim. Örnek olarak İtalyanca altyazılı bir video kullanacağız.",
-                                "Adit runs in the menu bar. Let’s try adding your first word in a short tour, using a video with Italian subtitles."),
+                        body: T("Adit menü çubuğunda çalışıyor. Kısa bir turla ilk kelimeni eklemeyi deneyelim.",
+                                "Adit runs in the menu bar. Let’s try adding your first word in a short tour."),
                         next: T("Turu başlat", "Start the tour"))
         case 1:
             return Copy(label: T("ADIM 1 / 4", "STEP 1 / 4"), title: T("İmleci kelimenin üstüne getir.", "Point at the word."),

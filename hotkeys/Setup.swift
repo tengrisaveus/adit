@@ -1250,11 +1250,11 @@ final class SetupWindow {
             window.titleVisibility = .hidden
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
-            window.center()
             self.window = window
         }
         model.step = step
         model.checkAll()
+        window?.centerWhenShown()
         if let window { DockIcon.show(window, hintOnClose: true) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
