@@ -81,7 +81,7 @@
     var button = document.createElement("button");
     button.type = "button";
     button.className = "replay-button mc-play";
-    button.setAttribute("aria-label", "Play");
+    button.setAttribute("aria-label", "[[Play]]");
     button.innerHTML = PLAY;
     button.addEventListener("click", function (event) {
       event.preventDefault();

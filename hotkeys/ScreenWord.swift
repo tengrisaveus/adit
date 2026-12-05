@@ -11,7 +11,8 @@ enum ScreenWord {
         let word: String
         let sentence: String
         let profile: String       // "it" or "en", from the sentence's language
-        let picture: CGImage?     // the whole screen, for the card
+        let picture: CGImage?     // the whole screen, for the card (video only)
+        let context: VideoContext
     }
 
     enum Failure: Error {
@@ -22,6 +23,8 @@ enum ScreenWord {
     private static let wordPattern = try! NSRegularExpression(pattern: "[\\p{L}\\p{M}]+(?:['’][\\p{L}\\p{M}]+)?")
 
     static func atMouse() async throws -> Hit {
+        // Video or reading, asked while the screen is read (browsers answer in ~0.2 s).
+        let detection = Task.detached { VideoContext.detect() }
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
         else { throw Failure.nothing }
@@ -68,7 +71,10 @@ enum ScreenWord {
                               y: 1 - (local.y - strip.minY) / strip.height)
         guard let (word, sentence) = recognize(image, at: pointer) else { throw Failure.nothing }
         let profile = Settings.shared.pair(for: sentence)?.id ?? language(of: sentence)
-        return Hit(word: word, sentence: sentence, profile: profile, picture: picture)
+        let context = await detection.value
+        log("context: \(context.isVideo ? "video" : "reading") · \(context.appName ?? "?") \(context.url)")
+        return Hit(word: word, sentence: sentence, profile: profile,
+                   picture: context.isVideo ? picture : nil, context: context)
     }
 
     static func recognize(_ image: CGImage, at pointer: CGPoint) -> (String, String)? {

@@ -1,6 +1,6 @@
 {
   "model": "Refold Sentence Miner: Word Only",
-  "version": 2,
+  "version": 4,
   "renameFields": {
     "Example Sentence": "Sentence",
     "Definitions 1": "Dictionary",

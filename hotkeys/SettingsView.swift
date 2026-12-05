@@ -3,7 +3,8 @@ import ApplicationServices
 import ServiceManagement
 import SwiftUI
 
-/// Settings: four tabs (Genel · Diller · Kart · Gelişmiş), macOS toolbar style.
+/// Settings: three tabs (Genel · Diller · Kart), each with its own closed
+/// "Advanced settings" at the bottom; macOS toolbar style.
 final class SettingsWindow {
     static let shared = SettingsWindow()
     private var window: NSWindow?
@@ -13,11 +14,11 @@ final class SettingsWindow {
 
     func show() {
         if window == nil {
-            let tabs = NSTabViewController()
+            let tabs = SettingsTabs()
             self.tabs = tabs
             tabs.tabStyle = .toolbar
             func add<V: View>(_ title: String, _ symbol: String, _ view: V) {
-                let host = NSHostingController(rootView: view)
+                let host = NSHostingController(rootView: FittingScroll { view })
                 host.sizingOptions = .preferredContentSize
                 host.title = title
                 let item = NSTabViewItem(viewController: host)
@@ -28,9 +29,8 @@ final class SettingsWindow {
             add(T("Genel", "General"), "gearshape", GeneralTab())
             add(T("Diller", "Languages"), "globe", LanguagesTab())
             add(T("Kart", "Card"), "rectangle.on.rectangle", CardTab())
-            add(T("Gelişmiş", "Advanced"), "slider.horizontal.3", AdvancedTab())
             NotificationCenter.default.addObserver(forName: Settings.languageChanged, object: nil, queue: .main) { _ in
-                let titles = [T("Genel", "General"), T("Diller", "Languages"), T("Kart", "Card"), T("Gelişmiş", "Advanced")]
+                let titles = [T("Genel", "General"), T("Diller", "Languages"), T("Kart", "Card")]
                 for (item, title) in zip(tabs.tabViewItems, titles) {
                     item.label = title
                     item.viewController?.title = title
@@ -44,8 +44,49 @@ final class SettingsWindow {
             window.center()
             self.window = window
         }
+        if let window { DockIcon.show(window) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Tabs that also follow their page's height after it changes (an
+/// "Advanced settings" section opening), not only when switching tabs.
+final class SettingsTabs: NSTabViewController {
+    override func preferredContentSizeDidChange(for viewController: NSViewController) {
+        super.preferredContentSizeDidChange(for: viewController)
+        guard let window = view.window, selectedTabViewItemIndex >= 0,
+              tabViewItems[selectedTabViewItemIndex].viewController === viewController else { return }
+        let size = viewController.preferredContentSize
+        guard size.height > 0, abs(size.height - window.contentLayoutRect.height) > 1 else { return }
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: window.contentLayoutRect.width, height: size.height)))
+        frame.origin.x = window.frame.minX
+        frame.origin.y = window.frame.maxY - frame.height   // keep the top edge where it is
+        if let screen = window.screen?.visibleFrame, frame.minY < screen.minY { frame.origin.y = screen.minY }
+        window.setFrame(frame, display: true, animate: true)
+    }
+}
+
+private struct PageHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// A settings page at its full height, or as high as the screen allows and
+/// scrolling beyond that.
+struct FittingScroll<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var height: CGFloat = 0
+
+    private var maxHeight: CGFloat { (NSScreen.main?.visibleFrame.height ?? 800) - 90 }
+
+    var body: some View {
+        ScrollView {
+            content.background(GeometryReader { Color.clear.preference(key: PageHeight.self, value: $0.size.height) })
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: tabWidth, height: height == 0 ? nil : min(height, maxHeight))
+        .onPreferenceChange(PageHeight.self) { height = $0 }
     }
 }
 
@@ -70,6 +111,34 @@ final class PermissionState: ObservableObject {
 }
 
 private let tabWidth: CGFloat = 520
+
+/// "Advanced settings" at the bottom of a tab: closed until clicked, for
+/// the settings few people need.
+struct MoreSettings<Content: View>: View {
+    @ViewBuilder var content: Content
+    #if ADIT_TEST
+    @State private var open = CommandLine.arguments.contains("--open-more")
+    #else
+    @State private var open = false
+    #endif
+
+    var body: some View {
+        Section {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack {
+                    Text(T("Gelişmiş ayarlar", "Advanced settings"))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open { content }
+        }
+    }
+}
 
 // MARK: - Genel
 
@@ -126,6 +195,31 @@ struct GeneralTab: View {
                             launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
+            }
+            Section(T("İzinler", "Permissions")) {
+                PermissionRows()
+            }
+            MoreSettings {
+                Toggle(isOn: $settings.shiftLookup) {
+                    RowTitle(title: T("Shift ile ara", "Look up with Shift"),
+                             detail: T("Kapalıyken açılır sözlüğü Adit menüsünden açarsın.", "When off, open the popup dictionary from Adit’s menu."))
+                }
+                AnkiStatusRow()
+                LabeledContent {
+                    Button(T("Yeniden çalıştır…", "Run again…")) { SetupWindow.shared.show() }
+                } label: {
+                    RowTitle(title: T("Kurulum yardımcısı", "Setup assistant"), detail: T("Eksik bir şey olursa adımları yeniden gösterir.", "Shows the steps again if something is missing."))
+                }
+                LabeledContent {
+                    Button(T("Göster", "Show")) { NSWorkspace.shared.open(Adit.runsLog) }
+                } label: {
+                    RowTitle(title: T("Çalışma kaydı", "Log"), detail: T("Bir şey ters giderse ne olduğunu yazar.", "Says what happened when something goes wrong."))
+                }
+                LabeledContent {
+                    Button(T("Finder’da göster", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([Adit.support]) }
+                } label: {
+                    RowTitle(title: T("Adit klasörü", "Adit folder"), detail: T("Ayarlar, sözlük verisi ve Python burada.", "Settings, dictionary data and Python live here."))
+                }
             }
         }
         .formStyle(.grouped)
@@ -218,7 +312,7 @@ struct LanguagesTab: View {
                 }
                 .padding(.top, 4)
             }
-            Section(T("Açılır sözlük", "Popup dictionary")) {
+            MoreSettings {
                 Picker(selection: $settings.language) {
                     Text(T("Otomatik", "Automatic")).tag("auto")
                     ForEach(settings.pairs) { Text($0.title).tag($0.id) }
@@ -275,9 +369,7 @@ struct PairRow: View {
             SourceChip(on: pair.apple && pair.dictionary != nil && missing.isEmpty) {
                 guard pair.dictionary != nil else { return }
                 if !missing.isEmpty {
-                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Dictionary") {
-                        NSWorkspace.shared.openApplication(at: url, configuration: .init())
-                    }
+                    DictionaryApp.turnOn(missing)
                     return
                 }
                 pair.apple.toggle()
@@ -289,8 +381,8 @@ struct PairRow: View {
                 .disabled(pair.dictionary == nil)
                 .help(missing.isEmpty
                       ? (pair.dictionary.map { "macOS: " + Languages.dictionaryName($0) } ?? T("Bu dil için Apple sözlüğü yok", "No Apple dictionary for this language"))
-                      : T("Sözlük ▸ Ayarlar’da (⌘,) “{name}” kutusunu işaretle. Tıkla: Sözlük’ü aç.",
-                          "Tick “{name}” in Dictionary ▸ Settings (⌘,). Click to open Dictionary.")
+                      : T("“{name}” kapalı. Tıkla: Sözlük ayarlarında açılır.",
+                          "“{name}” is off. Click to turn it on in Dictionary settings.")
                         .replacingOccurrences(of: "{name}", with: missing.map(Languages.dictionaryName).joined(separator: ", ")))
             wiktionaryChip
             Menu {
@@ -381,40 +473,7 @@ struct CardTab: View {
         Form {
             Section(T("Ekran görüntüsü", "Screenshot")) {
                 Toggle(isOn: $settings.pictureEnabled) {
-                    RowTitle(title: T("Karta ekran görüntüsü ekle", "Add a screenshot to the card"), detail: T("Kelimenin bulunduğu yer karta kaydedilir.", "Where the word appeared is saved on the card."))
-                }
-                Group {
-                    LabeledContent(T("Genişlik", "Width")) {
-                        HStack {
-                            Slider(value: Binding(get: { settings.pictureWidth },
-                                                  set: { settings.pictureWidth = ($0 / 80).rounded() * 80 }),
-                                   in: 480...1280).tint(Brand.amber)
-                            Text("\(Int(settings.pictureWidth)) px").monospacedDigit().foregroundStyle(.secondary)
-                                .frame(width: 64, alignment: .trailing)
-                        }
-                    }
-                    LabeledContent(T("Kalite", "Quality")) {
-                        HStack {
-                            Slider(value: Binding(get: { settings.pictureQuality },
-                                                  set: { settings.pictureQuality = ($0 / 0.05).rounded() * 0.05 }),
-                                   in: 0.3...0.9).tint(Brand.amber)
-                            Text(T("%{n}", "{n}%").replacingOccurrences(of: "{n}", with: "\(Int((settings.pictureQuality * 100).rounded()))")).monospacedDigit().foregroundStyle(.secondary)
-                                .frame(width: 64, alignment: .trailing)
-                        }
-                    }
-                    LabeledContent(T("Tahmini boyut", "Estimated size")) {
-                        Text("≈ \(estimatedKB) KB").monospacedDigit()
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .disabled(!settings.pictureEnabled)
-            }
-            Section(T("Cümle", "Sentence")) {
-                LabeledContent(T("Cümle en fazla", "Sentence at most")) {
-                    HStack(spacing: 6) {
-                        Text(T("{n} kelime", "{n} words").replacingOccurrences(of: "{n}", with: "\(settings.maxWords)")).monospacedDigit()
-                        Stepper("", value: $settings.maxWords, in: 8...60, step: 2).labelsHidden()
-                    }
+                    RowTitle(title: T("Karta ekran görüntüsü ekle", "Add a screenshot to the card"), detail: T("Videodan eklenen kartlara kelimenin göründüğü kare kaydedilir.", "Cards from a video get the frame where the word appeared."))
                 }
             }
             Section {
@@ -440,6 +499,53 @@ struct CardTab: View {
             Section(T("Bildirim", "Notification")) {
                 Toggle(T("Eklenince bildirim göster", "Show a notification when added"), isOn: $settings.notify)
             }
+            MoreSettings {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        Text(T("{n} kelime", "{n} words").replacingOccurrences(of: "{n}", with: "\(settings.maxWords)")).monospacedDigit()
+                        Stepper("", value: $settings.maxWords, in: 8...60, step: 2).labelsHidden()
+                    }
+                } label: {
+                    RowTitle(title: T("Cümle uzunluğu", "Sentence length"),
+                             detail: T("Karttaki cümle en fazla bu kadar kelime olur.", "The sentence on the card has at most this many words."))
+                }
+                Group {
+                    LabeledContent(T("Ekran görüntüsü genişliği", "Screenshot width")) {
+                        HStack {
+                            Slider(value: Binding(get: { settings.pictureWidth },
+                                                  set: { settings.pictureWidth = ($0 / 80).rounded() * 80 }),
+                                   in: 480...1280).tint(Brand.amber)
+                            Text("\(Int(settings.pictureWidth)) px").monospacedDigit().foregroundStyle(.secondary)
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                    }
+                    LabeledContent(T("Ekran görüntüsü kalitesi", "Screenshot quality")) {
+                        HStack {
+                            Slider(value: Binding(get: { settings.pictureQuality },
+                                                  set: { settings.pictureQuality = ($0 / 0.05).rounded() * 0.05 }),
+                                   in: 0.3...0.9).tint(Brand.amber)
+                            Text(T("%{n}", "{n}%").replacingOccurrences(of: "{n}", with: "\(Int((settings.pictureQuality * 100).rounded()))")).monospacedDigit().foregroundStyle(.secondary)
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                    }
+                    LabeledContent(T("Tahmini boyut", "Estimated size")) {
+                        Text("≈ \(estimatedKB) KB").monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .disabled(!settings.pictureEnabled)
+                Picker(selection: $settings.cardMode) {
+                    Text(T("Otomatik", "Automatic")).tag("auto")
+                    Text(T("Her zaman video", "Always video")).tag("video")
+                    Text(T("Her zaman okuma", "Always reading")).tag("reading")
+                } label: {
+                    RowTitle(title: T("Kart türü", "Card type"),
+                             detail: T("Video kartında ekran görüntüsü ve cümle sesi olur; okuma kartında sayfa bağlantısı.",
+                                       "Video cards get a screenshot and the sentence audio; reading cards get the page link."))
+                }
+                VideoAppsRow(settings: settings)
+                    .disabled(settings.cardMode != "auto")
+            }
         }
         .formStyle(.grouped)
         .toggleStyle(AmberSwitch())
@@ -455,55 +561,23 @@ struct CardTab: View {
     }
 }
 
-// MARK: - Gelişmiş
+// MARK: - Shared rows
 
-struct AdvancedTab: View {
-    @ObservedObject var settings = Settings.shared
+/// Screen Recording and Accessibility, with "Allow" when missing.
+struct PermissionRows: View {
     @ObservedObject var permissions = PermissionState.shared
-    @State private var ankiConnected: Bool?
 
     var body: some View {
-        Form {
-            Section("Anki") {
-                LabeledContent {
-                    HStack(spacing: 8) {
-                        switch ankiConnected {
-                        case .some(true): StatusPill(text: T("Bağlı", "Connected"), icon: "checkmark")
-                        case .some(false): StatusPill(text: T("Anki kapalı", "Anki is closed"), kind: .warn)
-                        case .none: ProgressView().controlSize(.small)
-                        }
-                        Button(T("Yenile", "Refresh")) { Task { await refresh() } }
-                    }
-                } label: {
-                    RowTitle(title: "AnkiConnect", detail: T("Kartların eklendiği Anki bağlantısı.", "The Anki connection cards are added through."))
-                }
-            }
-            Section(T("İzinler", "Permissions")) {
-                LabeledContent {
-                    permission(permissions.screen, action: Permissions.requestScreen)
-                } label: {
-                    RowTitle(title: T("Ekran kaydı", "Screen Recording"), detail: T("Sözlük penceresi ve kart görüntüsü için.", "For the dictionary popup and card screenshots."))
-                }
-                LabeledContent {
-                    permission(permissions.accessibility, action: Permissions.requestAccessibility)
-                } label: {
-                    RowTitle(title: T("Erişilebilirlik", "Accessibility"), detail: T("Shift ile arama için.", "For looking up with Shift."))
-                }
-            }
-            Section(T("Kurulum", "Setup")) {
-                LabeledContent {
-                    Button(T("Yeniden çalıştır…", "Run again…")) { SetupWindow.shared.show() }
-                } label: {
-                    RowTitle(title: T("Kurulum yardımcısı", "Setup assistant"), detail: T("Eksik bir şey olursa adımları yeniden gösterir.", "Shows the steps again if something is missing."))
-                }
-            }
+        LabeledContent {
+            permission(permissions.screen, action: Permissions.requestScreen)
+        } label: {
+            RowTitle(title: T("Ekran kaydı", "Screen Recording"), detail: T("Kelimeyi ekrandan okumak için. Ekran görüntüsü ve cümle sesi de bunu kullanır.", "To read the word from the screen. Screenshots and sentence audio use it too."))
         }
-        .formStyle(.grouped)
-        .toggleStyle(AmberSwitch())
-        .scrollDisabled(true)
-        .frame(width: tabWidth)
-        .fixedSize(horizontal: false, vertical: true)
-        .task { await refresh() }
+        LabeledContent {
+            permission(permissions.accessibility, action: Permissions.requestAccessibility)
+        } label: {
+            RowTitle(title: T("Erişilebilirlik", "Accessibility"), detail: T("Shift ile arama için.", "For looking up with Shift."))
+        }
     }
 
     @ViewBuilder
@@ -517,10 +591,85 @@ struct AdvancedTab: View {
             }
         }
     }
+}
+
+/// Whether Anki answers, with a refresh button.
+struct AnkiStatusRow: View {
+    @State private var connected: Bool?
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) {
+                switch connected {
+                case .some(true): StatusPill(text: T("Bağlı", "Connected"), icon: "checkmark")
+                case .some(false): StatusPill(text: T("Anki kapalı", "Anki is closed"), kind: .warn)
+                case .none: ProgressView().controlSize(.small)
+                }
+                Button(T("Yenile", "Refresh")) { Task { await refresh() } }
+            }
+        } label: {
+            RowTitle(title: T("Anki bağlantısı", "Anki connection"), detail: T("Kartların eklendiği Anki bağlantısı.", "The Anki connection cards are added through."))
+        }
+        .task { await refresh() }
+    }
 
     private func refresh() async {
-        ankiConnected = nil
-        ankiConnected = await Task.detached { SetupModel.anki("version") != nil }.value
+        connected = nil
+        connected = await Task.detached { SetupModel.anki("version") != nil }.value
+    }
+}
+
+/// "Video apps": the installed apps whose windows count as video, with their
+/// icons; one can be removed or another .app added. Browsers are not listed:
+/// there the page itself is checked for a video.
+struct VideoAppsRow: View {
+    @ObservedObject var settings: Settings
+
+    private var installed: [(id: String, name: String, icon: NSImage)] {
+        settings.videoApps.compactMap { id in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+            return (id, FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""),
+                    NSWorkspace.shared.icon(forFile: url.path))
+        }
+        .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                RowTitle(title: T("Video uygulamaları", "Video apps"),
+                         detail: T("Bunlarda okunan kelimeler video kartı olur. Tarayıcılarda sayfadaki video kendiliğinden algılanır.",
+                                   "Words read in these become video cards. In browsers, a video on the page is detected by itself."))
+                Spacer()
+                Button(T("Ekle…", "Add…"), action: add)
+            }
+            ForEach(installed, id: \.id) { app in
+                HStack(spacing: 8) {
+                    Image(nsImage: app.icon).resizable().frame(width: 18, height: 18)
+                    Text(app.name)
+                    Spacer()
+                    Button {
+                        settings.videoApps.removeAll { $0 == app.id }
+                    } label: {
+                        Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(T("Listeden çıkar", "Remove from the list"))
+                }
+            }
+        }
+    }
+
+    private func add() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.prompt = T("Ekle", "Add")
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            if let id = Bundle(url: url)?.bundleIdentifier, !settings.videoApps.contains(id) { settings.videoApps.append(id) }
+        }
     }
 }
 

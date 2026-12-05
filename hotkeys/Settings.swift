@@ -37,12 +37,17 @@ final class Settings: ObservableObject {
         }
     }
     static let languageChanged = Notification.Name("AditLanguageChanged")
-    @Published var shiftLookup: Bool { didSet { defaults.set(shiftLookup, forKey: "shiftLookup") } }
+    @Published var shiftLookup: Bool { didSet { defaults.set(shiftLookup, forKey: "shiftLookup"); onHotkeysChanged?() } }
     /// "auto" (from the text's language) or a pair id.
     @Published var language: String { didSet { defaults.set(language, forKey: "language") } }
     @Published var pictureEnabled: Bool { didSet { defaults.set(pictureEnabled, forKey: "pictureEnabled") } }
     @Published var pictureWidth: Double { didSet { defaults.set(pictureWidth, forKey: "pictureWidth") } }
     @Published var pictureQuality: Double { didSet { defaults.set(pictureQuality, forKey: "pictureQuality") } }
+    /// "auto": video or reading from the window under the pointer
+    /// (VideoContext); "video" / "reading": always that.
+    @Published var cardMode: String { didSet { defaults.set(cardMode, forKey: "cardMode") } }
+    /// Bundle ids of the apps whose windows count as video.
+    @Published var videoApps: [String] { didSet { defaults.set(videoApps, forKey: "videoApps") } }
 
     // config.json
     @Published var pairs: [LanguagePair] { didSet { writeConfig() } }
@@ -74,9 +79,19 @@ final class Settings: ObservableObject {
         appLanguage = UILanguage.current
         shiftLookup = defaults.object(forKey: "shiftLookup") as? Bool ?? true
         language = defaults.string(forKey: "language") ?? "auto"
-        pictureEnabled = defaults.object(forKey: "pictureEnabled") as? Bool ?? true
+        if let stored = defaults.object(forKey: "pictureEnabled") as? Bool {
+            pictureEnabled = stored
+        } else {
+            // Off on a new Mac (turned on in Settings ▸ Card); a Mac set up
+            // before this default changed keeps getting screenshots.
+            let setUpBefore = defaults.object(forKey: UILanguage.key) != nil || defaults.bool(forKey: "setupCompleted")
+            pictureEnabled = setUpBefore
+            defaults.set(setUpBefore, forKey: "pictureEnabled")
+        }
         pictureWidth = defaults.object(forKey: "pictureWidth") as? Double ?? 800
         pictureQuality = defaults.object(forKey: "pictureQuality") as? Double ?? 0.5
+        cardMode = defaults.string(forKey: "cardMode") ?? "auto"
+        videoApps = defaults.stringArray(forKey: "videoApps") ?? VideoContext.defaultVideoApps
 
         let config = Self.readConfig()
         let profiles = config["profiles"] as? [String: [String: Any]] ?? [:]

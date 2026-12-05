@@ -13,6 +13,76 @@ enum Snapshot {
             DispatchQueue.global().async { print(SetupModel.ensureAnki(decks: [args[i + 1]])); exit(0) }
             return
         }
+        // `--dictionary-search NAME OUT [tick]`: open Dictionary ▸ Settings filtered to NAME;
+        // with "tick", also switch it on (macOS downloads it).
+        if let i = args.firstIndex(of: "--dictionary-search"), i + 2 < args.count {
+            DictionaryApp.turnOn([args[i + 1]], tick: args.dropFirst(i + 3).first == "tick") { ok in
+                try? "trusted \(AXIsProcessTrusted()), ticked \(ok)\n".write(toFile: args[i + 2], atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            return
+        }
+        // `--install-ankiconnect DIR`: fetch and unpack AnkiConnect into DIR/addons21 (Anki is not touched).
+        if let i = args.firstIndex(of: "--install-ankiconnect"), i + 1 < args.count {
+            AnkiAddon.testBase = URL(fileURLWithPath: args[i + 1])
+            DispatchQueue.global().async {
+                let failure = AnkiAddon.download()
+                try? "\(failure ?? "ok")\n".write(toFile: args[i + 1] + "/result.txt", atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            return
+        }
+        // `--dictionary-job NAME OUT`: what setup does: tick NAME quietly, wait for the download, close Dictionary.
+        if let i = args.firstIndex(of: "--dictionary-job"), i + 2 < args.count {
+            let name = args[i + 1], start = Date()
+            var lines: [String] = []
+            func note(_ text: String) { lines.append(String(format: "%5.1fs %@", Date().timeIntervalSince(start), text)) }
+            note("installed before: \(Languages.installedDictionaries().contains(name))")
+            DictionaryApp.turnOnEach([name], quietly: true) { ticked in
+                note("ticked: \(ticked.contains(name)); Adit frontmost: \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")")
+                DispatchQueue.global().async {
+                    while !Languages.installedDictionaries().contains(name), Date().timeIntervalSince(start) < 180 { Thread.sleep(forTimeInterval: 1) }
+                    note("installed: \(Languages.installedDictionaries().contains(name))")
+                    DispatchQueue.main.async {
+                        DictionaryApp.closeIfOpenedByAdit()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            note("Dictionary running: \(!NSRunningApplication.runningApplications(withBundleIdentifier: DictionaryApp.bundleID).isEmpty)")
+                            try? (lines.joined(separator: "\n") + "\n").write(toFile: args[i + 2], atomically: true, encoding: .utf8)
+                            exit(0)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        // `--notify TEXT`: show an "added" notification the way Adit does.
+        if let i = args.firstIndex(of: "--notify"), i + 1 < args.count {
+            Notify.shared.post(args[i + 1])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { exit(0) }
+            return
+        }
+        // `--context BUNDLE_ID OUT`: video or reading, as if that app's window were under the pointer.
+        if let i = args.firstIndex(of: "--context"), i + 2 < args.count {
+            DispatchQueue.global().async {
+                let app = NSRunningApplication.runningApplications(withBundleIdentifier: args[i + 1]).first
+                let c = VideoContext.detect(app.map { ($0, "") })
+                let host = URL(string: c.url)?.host ?? "-"
+                try? "video \(c.isVideo) · \(c.appName ?? "-") · \(host)\n".write(toFile: args[i + 2], atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            return
+        }
+        // `--python-check OUT`: which Python runs the scripts, and whether it works.
+        if let i = args.firstIndex(of: "--python-check"), i + 1 < args.count {
+            DispatchQueue.global().async {
+                let start = Date()
+                let result = Adit.runPython(["-c", "import sqlite3, json, ssl, sys; print(sys.version.split()[0])"])
+                let report = "path \(PythonRuntime.shared.path ?? "-")\nstatus \(result.status) version \(result.output)\nseconds \(Int(Date().timeIntervalSince(start)))\n"
+                try? report.write(toFile: args[i + 1], atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            return
+        }
         // `--clip IN OUT`: the sentence SystemAudio would cut from an audio file.
         if let i = args.firstIndex(of: "--clip"), i + 2 < args.count,
            let file = try? AVAudioFile(forReading: URL(fileURLWithPath: args[i + 1])),
@@ -65,6 +135,8 @@ enum Snapshot {
         let dir = URL(fileURLWithPath: args[index + 1])
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var jobs: [(String, () -> Void)] = []
+        /// Run before quitting: settings a job changed for its screen go back.
+        var cleanups: [() -> Void] = []
         let original = UserDefaults.standard.string(forKey: UILanguage.key)
         for mode in ["light", "dark", "en", "de"] {
             jobs.append(("", {
@@ -76,7 +148,13 @@ enum Snapshot {
                     SetupWindow.shared.show(); SetupWindow.shared.model.step = step
                 }))
             }
-            for tab in 0..<4 {
+            for step in 0...TourModel.last {
+                jobs.append(("\(mode)-tour-\(step + 1)", {
+                    TourWindow.shared.show(step: step)
+                    if step == 3 && mode == "dark" { TourWindow.shared.model.add() }
+                }))
+            }
+            for tab in 0..<3 {
                 jobs.append(("\(mode)-settings-\(tab + 1)", {
                     SettingsWindow.shared.show(); SettingsWindow.shared.select(tab)
                 }))
@@ -97,8 +175,27 @@ enum Snapshot {
                 popup.show(entries: entries, sentence: sentence, word: "stampo", profile: profile)
                 if mode == "dark" { popup.setStatus(.added, entry: 0) }
                 popup.setAudio(URL(fileURLWithPath: NSTemporaryDirectory() + "adit-preview.m4a"))
+                popup.setKind(video: true)
             }))
         }
+        // The one-time hint, for a word from a video with screenshot or audio off.
+        jobs.append(("popup-hint", {
+            NSApp.appearance = NSAppearance(named: .aqua)
+            Settings.shared.appLanguage = "tr"
+            UserDefaults.standard.removeObject(forKey: LookupPopup.videoHintKey)
+            let (picture, audio) = (Settings.shared.pictureEnabled, Settings.shared.videoAudio)
+            Settings.shared.pictureEnabled = false
+            Settings.shared.videoAudio = false
+            popup.setKind(video: true)
+            popup.show(entries: [["Word": "epoca", "PartOfSpeech": "dişil isim", "Definition": "çağ, dönem",
+                                  "Sentence": "All’<b>epoca</b> non c’era niente."]],
+                       sentence: "", word: "epoca", profile: "it")
+            cleanups.append {
+                Settings.shared.pictureEnabled = picture
+                Settings.shared.videoAudio = audio
+                UserDefaults.standard.removeObject(forKey: LookupPopup.videoHintKey)
+            }
+        }))
         // `--snapshot DIR popup,light-settings-3`: only the screens whose name contains one of these.
         if index + 2 < args.count, !args[index + 2].hasPrefix("--") {
             let only = args[index + 2].split(separator: ",").map(String.init)
@@ -106,6 +203,7 @@ enum Snapshot {
         }
         func next(_ rest: ArraySlice<(String, () -> Void)>) {
             guard let (name, job) = rest.first else {
+                cleanups.forEach { $0() }
                 if let original { UserDefaults.standard.set(original, forKey: UILanguage.key) }
                 else { UserDefaults.standard.removeObject(forKey: UILanguage.key) }
                 exit(0)

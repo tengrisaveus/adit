@@ -124,6 +124,21 @@ enum Permissions {
         }
     }
 
+    /// Whether Screen Recording is allowed now, asked from a new process
+    /// (this one keeps the answer it had at launch).
+    static func screenAllowedNow() -> Bool {
+        guard let executable = Bundle.main.executableURL else { return false }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = executable
+        process.arguments = ["--check-screen"]
+        process.standardOutput = pipe
+        guard (try? process.run()) != nil else { return false }
+        process.waitUntilExit()
+        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "yes"
+    }
+
     static func requestAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)

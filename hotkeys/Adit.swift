@@ -36,7 +36,28 @@ enum Adit {
     static var helper: URL { resources.appendingPathComponent("dict_record") }
     static var notetype: URL { resources.appendingPathComponent("notetype", isDirectory: true) }
 
-    static let python = "/usr/bin/python3"
+
+    /// Set when the user quits from Adit's own menu (⌘Q): then Adit stays closed.
+    static var userQuit = false
+
+    /// Opens Adit again once this process has exited. Screen Recording
+    /// permission only takes effect in a new process. `--resume-setup`
+    /// brings the setup window back at the permissions step.
+    static func relaunchAfterExit(resumeSetup: Bool) {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\" --args $1",
+                             Bundle.main.bundlePath, resumeSetup ? "--resume-setup" : ""]
+        try? process.run()
+    }
+
+    /// Restart now (the setup's "Restart Adit" button).
+    static func restart() {
+        relaunchAfterExit(resumeSetup: SetupWindow.shared.isOpen)
+        userQuit = true
+        NSApp.terminate(nil)
+    }
 
     static var environment: [String: String] {
         var env = ProcessInfo.processInfo.environment
@@ -45,6 +66,7 @@ enum Adit {
         env["ADIT_FORMS_DB"] = formsDB.path
         env["ADIT_DATA"] = wiktionaryDir.path
         env["ADIT_LOG"] = runsLog.path
+        env["ADIT_APP"] = "1"   // the app shows the notifications itself
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         return env
     }
@@ -52,6 +74,9 @@ enum Adit {
     /// Runs a bundled Python script; returns exit status and stdout.
     @discardableResult
     static func runPython(_ arguments: [String], input: Data? = nil) -> (status: Int32, output: String) {
+        guard let python = PythonRuntime.shared.waitForPath() else {
+            return (-1, T("Python hazırlanamadı; internet bağlantısını kontrol et.", "Python could not be prepared; check the internet connection."))
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         process.arguments = arguments
@@ -73,6 +98,32 @@ enum Adit {
 
     /// safari_anki.py with a profile ("it"/"en") and flags.
     @discardableResult
+    /// The add script answers in English: its usual answers in the app
+    /// language, for notifications and the popup (anything else as it is).
+    static func localized(_ result: String) -> String {
+        func after(_ prefix: String) -> String? { result.hasPrefix(prefix) ? String(result.dropFirst(prefix.count)) : nil }
+        func split(_ rest: String) -> (String, String)? {
+            guard let colon = rest.range(of: ": ") else { return nil }
+            return (String(rest[..<colon.lowerBound]), String(rest[colon.upperBound...]))
+        }
+        if let rest = after("Added to "), let (deck, word) = split(rest) {
+            return String(format: T("%@ destesine eklendi: %@", "Added to %@: %@"), deck, word)
+        }
+        if let rest = after("Already in "), let (deck, word) = split(rest) {
+            return String(format: T("Zaten %@ destesinde: %@", "Already in %@: %@"), deck, word)
+        }
+        if let word = after("No dictionary entry for ") {
+            return String(format: T("Sözlükte bulunamadı: %@", "No dictionary entry for %@"), word)
+        }
+        switch result {
+        case "Anki is not running (or AnkiConnect is off).":
+            return T("Anki açık değil (ya da AnkiConnect kapalı).", "Anki is not running (or AnkiConnect is off).")
+        case "Nothing selected in Safari.": return T("Safari’de seçili bir şey yok.", "Nothing selected in Safari.")
+        case "Safari has no open window.": return T("Safari’de açık pencere yok.", "Safari has no open window.")
+        default: return result
+        }
+    }
+
     static func runMiner(_ profile: String, _ flags: [String] = [], payload: [String: String]? = nil) -> String {
         let input = payload.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         return runPython([script.path, profile] + flags, input: input).output
@@ -81,7 +132,7 @@ enum Adit {
     static let defaultConfig: [String: Any] = [
         "anki": ["url": "http://127.0.0.1:8765", "model": "Adit"],
         "profiles": [
-            "it-en": ["source": "it", "target": "en", "deck": isTest ? "Adit Test" : "ITA",
+            "it-en": ["source": "it", "target": "en", "deck": Languages.defaultDeck("it"),   // Adit's own deck, the recommended choice
                       "apple": true, "wiktionary": true, "apple_format": "bilingual",
                       "dictionary": "Italian - English", "fallback_dictionary": "Italian",
                       "dictionary_filter": "id=\"i_"],

@@ -55,7 +55,8 @@ LETTER = r"[^\W\d_]"
 
 
 # config.json "notify": true shows the result as a macOS notification, for
-# Shortcuts that have no Show Notification action of their own.
+# Shortcuts that have no Show Notification action of their own. Not when the
+# Adit app runs the script (ADIT_APP=1): Adit shows it under its own name.
 NOTIFY = False
 # config.json "max_words": longer sentences are cut to the clause around the word.
 MAX_WORDS = 20
@@ -176,7 +177,7 @@ def load_config():
         out("No config.json - copy config.example.json to config.json and edit it.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
         config = json.load(f)
-    NOTIFY = bool(config.get("notify"))
+    NOTIFY = bool(config.get("notify")) and os.environ.get("ADIT_APP") != "1"
     MAX_WORDS = int(config.get("max_words", MAX_WORDS))
     WORD_AUDIO = bool(config.get("word_audio"))
     return config
@@ -753,9 +754,12 @@ def main():
     if not built:
         out(f"No dictionary entry for {word}")
     fields, tags = built
-    if from_json and not url:
+    if from_json and (extra.get("source") or not url):
+        # Read off the screen by Adit's popup. From a video: "IINA · 5.12.26
+        # 14:02" as the source; from a page: the page's link (url/title sent).
         tags = ["ocr" if t == "safari" else t for t in tags]
-        fields["Source"] = html.escape(extra.get("source", ""), quote=False)
+        if not url:
+            fields["Source"] = html.escape(extra.get("source", ""), quote=False)
 
     if dry_run:
         print(json.dumps({"fields": fields, "tags": tags}, ensure_ascii=False, indent=2))
