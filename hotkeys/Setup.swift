@@ -72,6 +72,8 @@ final class SetupModel: ObservableObject {
     var ready: Bool {
         ankiConnect == .ok && notetype == .ok && screen && accessibility && !pairs.isEmpty && dictionariesOK
     }
+    /// Everything but what needs Anki open (AnkiConnect and the note type).
+    var readyExceptAnki: Bool { screen && accessibility && !pairs.isEmpty && dictionariesOK }
 
     private func main(_ change: @escaping () -> Void) { DispatchQueue.main.async(execute: change) }
 
@@ -1264,12 +1266,25 @@ final class SetupWindow {
     /// check quietly and open only if something required is missing (a Mac
     /// set up before "completed" existed counts as finished once it is ready).
     func showIfNeeded() {
+        // Cards added before "completed" existed (1.0.x): this Mac was set up.
+        if !Self.completed, Self.addedCardsBefore { Self.completed = true }
         if !Self.completed && model.step > 0 { resume(); return }
         model.checkAll()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if self.model.ready { if !Self.completed { Self.completed = true } }
             else if !Self.completed { self.resume() }
-            else { self.show() }
+            // Set up before: Anki simply being closed is no reason to open setup.
+            else if !self.model.readyExceptAnki || Self.ankiRunning { self.show() }
         }
+    }
+
+    private static var ankiRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: AnkiAddon.ankiID).isEmpty
+    }
+
+    /// The log has an added card: Adit was in use here already.
+    private static var addedCardsBefore: Bool {
+        guard let log = try? String(contentsOf: Adit.runsLog, encoding: .utf8) else { return false }
+        return log.contains("result=Added to ")
     }
 }
