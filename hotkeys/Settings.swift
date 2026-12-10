@@ -1,21 +1,4 @@
-import Carbon.HIToolbox
 import Foundation
-
-/// A global shortcut: virtual key code + Carbon modifier mask, and how to show it.
-struct Hotkey: Codable, Equatable {
-    var keyCode: Int
-    var modifiers: Int
-    var label: String
-
-    // The test build uses ⌃⌥ so it can run next to Adit.
-    #if ADIT_TEST
-    static let lookup = Hotkey(keyCode: kVK_ANSI_D, modifiers: optionKey | controlKey, label: "⌃⌥D")
-    static let safari = Hotkey(keyCode: kVK_ANSI_I, modifiers: optionKey | controlKey, label: "⌃⌥I")
-    #else
-    static let lookup = Hotkey(keyCode: kVK_ANSI_D, modifiers: cmdKey | controlKey, label: "⌃⌘D")
-    static let safari = Hotkey(keyCode: kVK_ANSI_I, modifiers: cmdKey | controlKey, label: "⌃⌘I")
-    #endif
-}
 
 /// Everything the settings window changes. App settings live in
 /// UserDefaults; the ones the Python side reads (language pairs, decks,
@@ -24,11 +7,9 @@ final class Settings: ObservableObject {
     static let shared = Settings()
     static var configPath: String { Adit.config.path }
 
-    /// Called when a shortcut changes, to re-register.
-    var onHotkeysChanged: (() -> Void)?
+    /// Called when the Shift lookup is switched, to update the menu.
+    var onShiftLookupChanged: (() -> Void)?
 
-    @Published var lookupKey: Hotkey { didSet { store(lookupKey, "lookupKey"); onHotkeysChanged?() } }
-    @Published var safariKey: Hotkey { didSet { store(safariKey, "safariKey"); onHotkeysChanged?() } }
     /// Interface language ("tr" / "en"); see Localization.swift.
     @Published var appLanguage: String {
         didSet {
@@ -37,7 +18,7 @@ final class Settings: ObservableObject {
         }
     }
     static let languageChanged = Notification.Name("AditLanguageChanged")
-    @Published var shiftLookup: Bool { didSet { defaults.set(shiftLookup, forKey: "shiftLookup"); onHotkeysChanged?() } }
+    @Published var shiftLookup: Bool { didSet { defaults.set(shiftLookup, forKey: "shiftLookup"); onShiftLookupChanged?() } }
     /// "auto" (from the text's language) or a pair id.
     @Published var language: String { didSet { defaults.set(language, forKey: "language") } }
     @Published var pictureEnabled: Bool { didSet { defaults.set(pictureEnabled, forKey: "pictureEnabled") } }
@@ -69,13 +50,6 @@ final class Settings: ObservableObject {
     private var loading = true
 
     private init() {
-        func hotkey(_ key: String, _ fallback: Hotkey) -> Hotkey {
-            guard let data = UserDefaults.standard.data(forKey: key),
-                  let value = try? JSONDecoder().decode(Hotkey.self, from: data) else { return fallback }
-            return value
-        }
-        lookupKey = hotkey("lookupKey", .lookup)
-        safariKey = hotkey("safariKey", hotkey("italianKey", .safari))
         appLanguage = UILanguage.current
         shiftLookup = defaults.object(forKey: "shiftLookup") as? Bool ?? true
         language = defaults.string(forKey: "language") ?? "auto"
@@ -114,10 +88,6 @@ final class Settings: ObservableObject {
     func nextPair(after id: String) -> LanguagePair? {
         guard let index = pairs.firstIndex(where: { $0.id == id }), !pairs.isEmpty else { return pairs.first }
         return pairs[(index + 1) % pairs.count]
-    }
-
-    private func store(_ hotkey: Hotkey, _ key: String) {
-        if let data = try? JSONEncoder().encode(hotkey) { defaults.set(data, forKey: key) }
     }
 
     static func readConfig() -> [String: Any] {

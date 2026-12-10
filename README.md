@@ -17,9 +17,6 @@ verb form, a small screenshot and, from a video, the line as it was spoken.
   video players, browsers, PDFs, anything. The popup lists every reading,
   Yomitan-style: a phrase around the word (`all'epoca`, `si vede`,
   `fare a meno`) and the word itself (`epoca`), each with its own **+**.
-- **Safari selection** (default `⌃⌘I`): adds the selected word with the
-  sentence around it and a link to the page, in the language pair the text
-  belongs to. Works on sites that block Shortcuts' JavaScript (Reddit, YouTube).
 - **Any language Apple has a dictionary for**: pick the languages you learn and,
   for each, the language of the meanings — Italian → English, English → English,
   German → French… Sources per pair: Apple's dictionary, Wiktionary, or both.
@@ -46,8 +43,11 @@ data, CC BY-SA), downloaded by the app per language pair.
 
 Download `Adit.dmg` from the [latest release](../../releases/latest), drag Adit
 to Applications and open it. It is not signed with an Apple developer
-certificate, so the first time: right-click Adit → Open → Open. The setup
-assistant then walks through the rest:
+certificate, so the first time macOS refuses to open it ("Apple could not
+verify…"): click Done, then System Settings → Privacy & Security → scroll down
+→ **Open Anyway** next to Adit, and confirm. (On macOS 14, right-click Adit →
+Open → Open is enough.) Opened straight from the disk image, Adit offers to
+move itself to Applications. The setup assistant then walks through the rest:
 
 | Needs | Why |
 |---|---|
@@ -82,7 +82,7 @@ hotkeys/          the app (Swift): menu bar, Shift lookup, popup, settings, setu
   Lookup          popup; runs safari_anki.py --json --entries, then --json to add
   Languages       language pairs from Apple's dictionary catalog
   Localization    interface texts (Translations.swift for it / de / fr)
-safari_anki.py    lookup + note building; reads Safari itself via osascript
+safari_anki.py    lookup + note building (run on its own, it reads Safari's selection)
   dict_record.m   pulls structured XHTML from Apple's dictionaries
   dict_format.py  XHTML -> card HTML + short fields
   italian_forms   Wiktionary index: verb forms, phrases, glosses

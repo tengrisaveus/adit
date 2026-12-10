@@ -5,7 +5,7 @@ import SwiftUI
 /// Popup dictionary: word under the pointer -> every reading of it next to the
 /// pointer (a phrase like "all'epoca" and the word "epoca"), each with its own
 /// "+" that adds that entry to Anki. Everything goes through
-/// safari_anki --json (--entries for the popup), so cards match the Safari ones.
+/// safari_anki --json (--entries for the popup).
 final class Lookup {
     private let popup = LookupPopup()
     private let work = DispatchQueue(label: "lookup")

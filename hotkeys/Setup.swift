@@ -1161,12 +1161,8 @@ struct SetupView: View {
                 keyCap("⇧ Shift")
             }
             FlowPills(items: summary)
-            HStack(spacing: 4) {
-                Text(T("Safari’de seçili kelimeyi eklemek için", "To add the word selected in Safari, press"))
-                keyCap(settings.safariKey.label)
-                Text(T(". Adit menü çubuğunda çalışır.", ". Adit lives in the menu bar."))
-            }
-            .font(.system(size: 13)).foregroundStyle(.secondary)
+            Text(T("Adit menü çubuğunda çalışır.", "Adit lives in the menu bar."))
+                .font(.system(size: 13)).foregroundStyle(.secondary)
         }
         .onAppear { model.checkAll() }
     }

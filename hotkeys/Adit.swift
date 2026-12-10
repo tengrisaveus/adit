@@ -43,12 +43,13 @@ enum Adit {
     /// Opens Adit again once this process has exited. Screen Recording
     /// permission only takes effect in a new process. `--resume-setup`
     /// brings the setup window back at the permissions step.
-    static func relaunchAfterExit(resumeSetup: Bool) {
+    /// `path`: another copy to open instead (Adit just moved to Applications).
+    static func relaunchAfterExit(at path: String = Bundle.main.bundlePath, resumeSetup: Bool) {
         let pid = ProcessInfo.processInfo.processIdentifier
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\" --args $1",
-                             Bundle.main.bundlePath, resumeSetup ? "--resume-setup" : ""]
+                             path, resumeSetup ? "--resume-setup" : ""]
         try? process.run()
     }
 
@@ -118,8 +119,6 @@ enum Adit {
         switch result {
         case "Anki is not running (or AnkiConnect is off).":
             return T("Anki açık değil (ya da AnkiConnect kapalı).", "Anki is not running (or AnkiConnect is off).")
-        case "Nothing selected in Safari.": return T("Safari’de seçili bir şey yok.", "Nothing selected in Safari.")
-        case "Safari has no open window.": return T("Safari’de açık pencere yok.", "Safari has no open window.")
         default: return result
         }
     }
@@ -177,27 +176,6 @@ enum Adit {
             }
         }
     }
-}
-
-/// The word selected in Safari's front tab, with its sentence, URL and title
-/// (bundled safari-selection.js, run through Apple Events like the script does).
-func readSafariSelection() -> (word: String, sentence: String, url: String, title: String)? {
-    guard let page = try? String(contentsOf: Adit.resources.appendingPathComponent("python/safari-selection.js"),
-                                 encoding: .utf8) else { return nil }
-    let wrapped = "(function () { var __result = ''; var completion = function (v) { __result = String(v); };\n"
-        + page + "\nreturn __result; })()"
-    let jxa = """
-    function run(argv) {
-        var safari = Application("Safari");
-        if (!safari.running() || safari.windows.length === 0) return "";
-        return safari.doJavaScript(argv[0], { in: safari.windows[0].currentTab }) || "";
-    }
-    """
-    let output = SetupModel.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa, wrapped])
-        .trimmingCharacters(in: .newlines)
-    let parts = output.components(separatedBy: "\u{1F}") + ["", "", "", ""]
-    let word = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-    return word.isEmpty ? nil : (word, parts[1], parts[2], parts[3])
 }
 
 func log(_ message: String) {

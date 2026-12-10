@@ -25,6 +25,8 @@ enum DockIcon {
         }
     }
 
+    static var hasWindows: Bool { windows.contains { $0.isVisible || $0.isMiniaturized } }
+
     /// Dock icon clicked: bring the windows back.
     static func reopen() {
         for window in windows where window.isMiniaturized { window.deminiaturize(nil) }
@@ -69,9 +71,16 @@ enum DockIcon {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Adit opened again (Finder, Launchpad) with no window: an unfinished setup comes back.
-        if !flag && !SetupWindow.completed { SetupWindow.shared.resume() } else { DockIcon.reopen() }
+        showAgain(hasVisibleWindows: flag)
         return true
+    }
+
+    /// Adit opened again (Finder, Launchpad, a second copy) while it runs:
+    /// an unfinished setup comes back, otherwise its windows or Settings.
+    func showAgain(hasVisibleWindows: Bool) {
+        if hasVisibleWindows { DockIcon.reopen(); NSApp.activate(ignoringOtherApps: true) }
+        else if !SetupWindow.completed { SetupWindow.shared.resume() }
+        else { SettingsWindow.shared.show() }
     }
 
     /// Quit from Adit's own menu: stay closed.

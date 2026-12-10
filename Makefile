@@ -1,5 +1,5 @@
 SWIFT := $(wildcard hotkeys/*.swift)
-PYTHON := safari_anki.py dict_format.py italian_forms.py safari-selection.js tools/build_forms.py
+PYTHON := safari_anki.py dict_format.py italian_forms.py tools/build_forms.py
 SOURCES := $(SWIFT) hotkeys/Info.plist dict_record.m $(PYTHON) $(wildcard notetype/*) $(wildcard assets/*/*)
 
 # Command-line helper used by the scripts (this machine's architecture).
@@ -61,6 +61,8 @@ vm-base:
 
 fresh-mac: app
 	$(call build_dmg,build/vm/Adit.dmg)
+	# Marked as downloaded, so Gatekeeper treats it like a real download.
+	xattr -w com.apple.quarantine "0081;$$(printf %x $$(date +%s));Safari;" build/vm/Adit.dmg
 	-tart stop adit-fresh 2>/dev/null
 	-tart delete adit-fresh 2>/dev/null
 	tart clone adit-base adit-fresh

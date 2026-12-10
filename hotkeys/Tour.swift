@@ -248,9 +248,9 @@ struct TourView: View {
                                 "The card has the word’s dictionary form, a short definition and its own sentence. Cards from videos can also get these, if you like:"),
                         next: T("İleri", "Next"))
         default:
-            return Copy(label: T("SON", "LAST"), title: T("Bilmen gereken üç şey daha.", "Three more things to know."),
-                        body: T("Safari için ayrı bir kısayol var, dil çiftini pencereden değiştirebilirsin; kalan her şey menü çubuğundaki Adit simgesinden Ayarlar’da.",
-                                "Safari has its own shortcut and you can switch the language pair from the window; everything else is in Settings, from the Adit icon in the menu bar."),
+            return Copy(label: T("SON", "LAST"), title: T("Bilmen gereken iki şey daha.", "Two more things to know."),
+                        body: T("Dil çiftini pencereden değiştirebilirsin; kalan her şey menü çubuğundaki Adit simgesinden Ayarlar’da.",
+                                "You can switch the language pair from the window; everything else is in Settings, from the Adit icon in the menu bar."),
                         next: T("Kullanmaya başla", "Start using Adit"))
         }
     }
@@ -546,8 +546,6 @@ struct TourView: View {
         let rows: [(String, String, String)] = [
             (settings.shiftLookup ? "⇧" : "—", T("Ekrandan arama", "Look up on screen"),
              T("Shift’e tek başına dokun; imlecin altındaki kelime açılır.", "Tap Shift on its own; the word under the pointer opens.")),
-            (settings.safariKey.label, T("Safari seçimi", "Safari selection"),
-             T("Safari’de seçtiğin kelime cümlesi ve sayfa bağlantısıyla eklenir.", "The word you select in Safari is added with its sentence and the page link.")),
             (model.pairLabel, T("Dil çifti", "Language pair"),
              T("Penceredeki etikete tıklayınca sıradaki dil çiftine geçer.", "Click the label in the window to switch to the next language pair.")),
         ]

@@ -95,7 +95,6 @@ final class PermissionState: ObservableObject {
     static let shared = PermissionState()
     @Published var screen = CGPreflightScreenCaptureAccess()
     @Published var accessibility = AXIsProcessTrusted()
-    @Published var failures = HotkeyManager.shared.failures
     private var timer: Timer?
 
     private init() {
@@ -106,7 +105,6 @@ final class PermissionState: ObservableObject {
         let screen = CGPreflightScreenCaptureAccess(), accessibility = AXIsProcessTrusted()
         if screen != self.screen { self.screen = screen }
         if accessibility != self.accessibility { self.accessibility = accessibility }
-        if failures != HotkeyManager.shared.failures { failures = HotkeyManager.shared.failures }
     }
 }
 
@@ -175,16 +173,6 @@ struct GeneralTab: View {
                         }
                     }
                 }
-                LabeledContent {
-                    KeyRecorder(hotkey: $settings.safariKey)
-                } label: {
-                    RowTitle(title: T("Safari’de seçili kelimeyi ekle", "Add the word selected in Safari"), detail: T("Seçimi doğrudan Anki’ye gönderir.", "Sends the selection straight to Anki."))
-                }
-                if !permissions.failures.isEmpty {
-                    Label(T("Başka bir uygulama kullanıyor: ", "Used by another app: ") + "\(permissions.failures.joined(separator: ", "))",
-                          systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.red)
-                }
             }
             Section(T("Başlangıç", "Startup")) {
                 Toggle(T("Oturum açılınca başlat", "Open at login"), isOn: $launchAtLogin)
@@ -202,7 +190,7 @@ struct GeneralTab: View {
             MoreSettings {
                 Toggle(isOn: $settings.shiftLookup) {
                     RowTitle(title: T("Shift ile ara", "Look up with Shift"),
-                             detail: T("Kapalıyken açılır sözlüğü Adit menüsünden açarsın.", "When off, open the popup dictionary from Adit’s menu."))
+                             detail: T("Kapalıyken Shift’e basmak sözlüğü açmaz.", "When off, tapping Shift does not open the dictionary."))
                 }
                 AnkiStatusRow()
                 LabeledContent {
@@ -227,34 +215,6 @@ struct GeneralTab: View {
         .scrollDisabled(true)
         .frame(width: tabWidth)
         .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// Click, then press the new shortcut (Esc cancels).
-struct KeyRecorder: View {
-    @Binding var hotkey: Hotkey
-    @ObservedObject private var settings = Settings.shared
-    @State private var recording = false
-
-    var body: some View {
-        Button {
-            recording = true
-            HotkeyManager.record { new in
-                if let new { hotkey = new }
-                recording = false
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Text(recording ? T("Tuşlara bas…", "Press keys…") : hotkey.label)
-                    .font(.system(size: 13, weight: .semibold)).kerning(recording ? 0 : 1)
-                Image(systemName: recording ? "record.circle" : "pencil")
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-            }
-            .frame(minWidth: 64)
-        }
-        .buttonBorderShape(.capsule)
-        .disabled(recording)
-        .help(T("Tıkla, sonra yeni kısayola bas (Esc vazgeçer)", "Click, then press the new shortcut (Esc cancels)"))
     }
 }
 
