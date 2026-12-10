@@ -58,6 +58,7 @@ final class MenuTarget: NSObject {
     }
     @objc func openSetup() { SetupWindow.shared.show() }
     @objc func openTour() { TourWindow.shared.show() }
+    @objc func checkUpdates() { Updater.shared.check(userInitiated: true) }
     @objc func openLog() {
         NSWorkspace.shared.open(Adit.runsLog)
     }
@@ -94,6 +95,9 @@ func rebuildMenu() {
         finish.target = target
         menu.addItem(finish)
     }
+    let update = NSMenuItem(title: T("Güncellemeleri denetle…", "Check for Updates…"), action: #selector(MenuTarget.checkUpdates), keyEquivalent: "")
+    update.target = target
+    menu.addItem(update)
     let logItem = NSMenuItem(title: T("Çalışma kaydını göster", "Show log"), action: #selector(MenuTarget.openLog), keyEquivalent: "")
     logItem.target = target
     menu.addItem(logItem)
@@ -112,6 +116,8 @@ rebuildMenu()
 PythonRuntime.shared.ensure()
 // Sentence audio from videos: keep the last seconds of sound in memory.
 if settings.videoAudio { SystemAudio.shared.start() }
+// New releases from GitHub.
+Updater.shared.start()
 
 // SIGUSR2 opens the popup: testable without a keyboard.
 signal(SIGUSR2, SIG_IGN)

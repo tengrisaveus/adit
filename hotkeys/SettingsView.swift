@@ -193,6 +193,16 @@ struct GeneralTab: View {
                              detail: T("Kapalıyken Shift’e basmak sözlüğü açmaz.", "When off, tapping Shift does not open the dictionary."))
                 }
                 AnkiStatusRow()
+                Toggle(isOn: $settings.checkUpdates) {
+                    RowTitle(title: T("Güncellemeleri denetle", "Check for updates"),
+                             detail: String(format: T("Açılışta ve günde bir kez GitHub’a bakar. Şu anki sürüm: %@.",
+                                                      "Looks on GitHub at launch and once a day. This version: %@."), Updater.currentVersion))
+                }
+                LabeledContent {
+                    Button(T("Şimdi denetle", "Check now")) { Updater.shared.check(userInitiated: true) }
+                } label: {
+                    RowTitle(title: T("Yeni sürüm", "New version"), detail: T("Varsa indirip kurar ve Adit’i yeniden açar.", "Downloads and installs it if there is one, then opens Adit again."))
+                }
                 LabeledContent {
                     Button(T("Yeniden çalıştır…", "Run again…")) { SetupWindow.shared.show() }
                 } label: {

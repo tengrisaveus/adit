@@ -47,7 +47,9 @@ certificate, so the first time macOS refuses to open it ("Apple could not
 verify…"): click Done, then System Settings → Privacy & Security → scroll down
 → **Open Anyway** next to Adit, and confirm. (On macOS 14, right-click Adit →
 Open → Open is enough.) Opened straight from the disk image, Adit offers to
-move itself to Applications. The setup assistant then walks through the rest:
+move itself to Applications. From 1.1.2 on, Adit looks for new releases here at
+launch and once a day (or from its menu ▸ Check for Updates…) and installs them
+itself. The setup assistant then walks through the rest:
 
 | Needs | Why |
 |---|---|

@@ -29,6 +29,8 @@ final class Settings: ObservableObject {
     @Published var cardMode: String { didSet { defaults.set(cardMode, forKey: "cardMode") } }
     /// Bundle ids of the apps whose windows count as video.
     @Published var videoApps: [String] { didSet { defaults.set(videoApps, forKey: "videoApps") } }
+    /// Look for a new release at launch and once a day (Updater.swift).
+    @Published var checkUpdates: Bool { didSet { defaults.set(checkUpdates, forKey: "checkUpdates") } }
 
     // config.json
     @Published var pairs: [LanguagePair] { didSet { writeConfig() } }
@@ -75,6 +77,7 @@ final class Settings: ObservableObject {
         let oldAudio = config["audio"] as? [String: Any] ?? [:]  // the 1.0 macOS-voice setting
         wordAudio = config["word_audio"] as? Bool ?? oldAudio["word"] as? Bool ?? false
         videoAudio = defaults.object(forKey: "videoAudio") as? Bool ?? false
+        checkUpdates = defaults.object(forKey: "checkUpdates") as? Bool ?? true
         if language != "auto" && !pairs.contains(where: { $0.id == language }) { language = "auto" }
         loading = false
     }
