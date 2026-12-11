@@ -228,6 +228,28 @@ def find_entry(xhtml_bytes):
     return entry
 
 
+def only_form(xhtml_bytes, form):
+    """The entry cut down to the part about one of its forms, or None.
+    Italian - English has the reflexive verb as a section of the plain one
+    ("alzare" ... "II alzarsi · pronominal verb"); a card about "alzarsi"
+    keeps that section and takes "alzarsi" as its headword."""
+    root = ET.fromstring(xhtml_bytes)
+    entry = next((e for e in root.iter() if e.tag.endswith("entry")), None)
+    if entry is None:
+        return None
+    parents = {child: parent for parent in entry.iter() for child in parent}
+    sections = [e for e in entry.iter() if has_class(e, "gramb")]
+    wanted = [s for s in sections
+              if any(has_class(e, "frm") and text_of(e).lower() == form.lower() for e in s.iter())]
+    if not wanted:
+        return None
+    for section in sections:
+        if section not in wanted and section in parents:
+            parents[section].remove(section)
+    entry.set(D_TITLE, form)
+    return ET.tostring(root, encoding="utf-8")
+
+
 def format_xhtml(profile, xhtml_bytes):
     entry = find_entry(xhtml_bytes)
 

@@ -13,7 +13,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from dict_format import bold_whole_word, format_xhtml, summarize
+from dict_format import bold_whole_word, format_xhtml, only_form, summarize
 from safari_anki import bold_selection, shorten, source_link
 
 
@@ -28,6 +28,23 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(s["part_of_speech"], "verb")
         self.assertEqual(s["definition"], "<i>(tentare)</i> to try")
         self.assertEqual(s["example"], "<b>provare</b> ancora")
+
+    def test_only_form(self):
+        # "alzare" with the reflexive verb as its own section, hand written.
+        xhtml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns:d="http://www.apple.com/DTDs/DictionaryService-1.0.rng"><body>
+<d:entry id="it-test" d:title="alzare" class="entry">
+  <span class="hwg"><span class="hw">alzare</span></span>
+  <span class="gramb"><span class="ps">transitive verb</span>
+    <span class="semb"><span class="trg"><span class="trans">to lift</span></span></span></span>
+  <span class="gramb"><span class="frmg"><span class="frm">alzarsi </span></span><span class="ps">pronominal verb</span>
+    <span class="semb"><span class="trg"><span class="ind">(dal letto)</span><span class="trans">to get up</span></span></span></span>
+</d:entry></body></html>"""
+        s = summarize("it", only_form(xhtml, "alzarsi"))
+        self.assertEqual(s["headword"], "alzarsi")
+        self.assertEqual(s["part_of_speech"], "pronominal verb")
+        self.assertEqual(s["definition"], "<i>(dal letto)</i> to get up")
+        self.assertIsNone(only_form(xhtml, "lavarsi"))
 
     def test_english(self):
         s = summarize("en", self.fixture("english.xhtml"))

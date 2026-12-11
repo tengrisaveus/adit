@@ -13,7 +13,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from italian_forms import DB_PATH, Forms, _regular_participle, analyse, label  # noqa: E402
+from italian_forms import (DB_PATH, Forms, _regular_participle, analyse,  # noqa: E402
+                           candidate_terms, label, reflexive_reading)
 
 HAS_DATA = os.path.exists(DB_PATH)
 
@@ -75,6 +76,92 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(found["lemma"], "mancare")
         self.assertEqual(self.text("mancato", "un tentativo mancato", None),
                          "mancato → participio passato")
+        self.assertEqual(self.text("mancato", "un tentativo mancato", "mancato"),
+                         "mancato → participio passato")
+
+    def test_noun_is_no_participle(self):
+        # "porta" is also the feminine of "porto", participle of porgere
+        self.assertEqual(self.text("porta", "la porta è aperta", "porta"), "")
+        self.assertEqual(self.text("volta", "una volta ero felice", "volta"), "")
+        self.assertEqual(self.text("coperta", "una coperta calda", "coperta"), "")
+        # a compound tense is still a verb, also behind an elided pronoun
+        found = analyse("vista", "L'ho vista ieri.", "vista", self.forms)
+        self.assertEqual(found["text"], "L'ho vista → passato prossimo · 1ª persona singolare")
+        self.assertEqual(found["lemma"], "vedere")
+
+
+@unittest.skipUnless(HAS_DATA, "data/it-forms.sqlite not built")
+class ReflexiveTests(unittest.TestCase):
+    forms = Forms() if HAS_DATA else None
+
+    def lemma(self, word, sentence):
+        found = reflexive_reading(word, sentence, self.forms)
+        return found and (found["lemma"], found["certain"])
+
+    def test_pronoun_agrees_with_the_verb(self):
+        self.assertEqual(self.lemma("alzi", "Ti alzi presto?"), ("alzarsi", True))
+        self.assertEqual(self.lemma("lavo", "Mi lavo le mani."), ("lavarsi", True))
+        self.assertEqual(self.lemma("trovano", "Le chiavi si trovano qui."), ("trovarsi", True))
+        self.assertEqual(self.lemma("alzato", "Mi sono alzato tardi."), ("alzarsi", True))
+        self.assertEqual(self.lemma("m'alzo", "M'alzo alle sette."), ("alzarsi", True))
+
+    def test_pronoun_is_an_object(self):
+        self.assertIsNone(self.lemma("raggiungo", "Ti raggiungo dopo."))
+        self.assertIsNone(self.lemma("lavo", "Ti lavo la macchina."))
+        self.assertIsNone(self.lemma("porti", "Mi porti un caffè?"))  # tu porti, not the subjunctive
+        self.assertIsNone(self.lemma("accorgo", "Mi accorgo ora."))  # already accorgersi
+
+    def test_enclitic_infinitive_follows_its_verb(self):
+        self.assertEqual(self.lemma("prepararti", "Devi prepararti."), ("prepararsi", True))
+        self.assertEqual(self.lemma("preparare", "Mi devo preparare."), ("prepararsi", True))
+        self.assertIsNone(self.lemma("aiutarti", "Posso aiutarti?"))
+        self.assertIsNone(self.lemma("tenermi", "Resta qui per tenermi compagnia."))
+        # nothing decides it: offered after the plain verb
+        self.assertEqual(self.lemma("prepararti", "Per prepararti meglio, leggi."), ("prepararsi", False))
+
+    def test_imperative(self):
+        self.assertEqual(self.lemma("alzati", "Alzati, è tardi!"), ("alzarsi", True))
+        self.assertEqual(self.text("alzati", "Alzati, è tardi!", "alzarsi"),
+                         "alzati → imperativo · 2ª persona singolare (riflessivo)")
+
+    def test_form_text(self):
+        self.assertEqual(self.text("alzato", "Mi sono alzato tardi.", "alzarsi"),
+                         "mi sono alzato → passato prossimo · 1ª persona singolare (riflessivo)")
+        self.assertEqual(self.text("prepararti", "Devi prepararti.", "prepararsi"),
+                         "prepararti → infinito (riflessivo)")
+
+    def test_order_of_readings(self):
+        self.assertEqual(candidate_terms("alzi", "Ti alzi presto?", self.forms),
+                         ["alzarsi", "alzare", "alzi"])
+        self.assertEqual(candidate_terms("prepararti", "Per prepararti meglio, leggi.", self.forms),
+                         ["prepararti", "prepararsi"])
+        # ti is an object here: the plain verb, no reflexive reading
+        self.assertEqual(candidate_terms("raggiungo", "Ti raggiungo dopo.", self.forms),
+                         ["raggiungere", "raggiungo"])
+
+    def text(self, word, sentence, lemma):
+        return analyse(word, sentence, lemma, self.forms)["text"]
+
+
+@unittest.skipUnless(HAS_DATA, "data/it-forms.sqlite not built")
+class VerbAfterPronounTests(unittest.TestCase):
+    forms = Forms() if HAS_DATA else None
+
+    def terms(self, word, sentence):
+        return candidate_terms(word, sentence, self.forms)
+
+    def test_pronoun_makes_it_a_verb(self):
+        self.assertEqual(self.terms("manca", "Mi manca molto."), ["mancare", "manca"])
+        self.assertEqual(self.terms("serve", "Mi serve una mano."), ["servire", "serve"])
+        self.assertEqual(self.terms("conto", "Ti conto una storia."), ["contare", "conto"])
+        self.assertEqual(self.terms("manca", "Non manca niente."), ["mancare", "manca"])
+        self.assertEqual(self.terms("porta", "Me la porta domani."), ["portare", "porta"])
+        self.assertEqual(self.terms("porti", "Mi porti un caffè?"), ["portare", "porti"])
+        self.assertEqual(self.terms("dico", "Ti dico la verità."), ["dire", "dico"])
+
+    def test_article_is_not_a_pronoun(self):
+        self.assertEqual(self.terms("conto", "Il conto, per favore."), ["conto"])
+        self.assertNotIn("portare", self.terms("porta", "La porta è aperta."))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from dict_format import format_xhtml, summarize
+from dict_format import format_xhtml, only_form, summarize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The Adit app runs this script from its bundle and points these elsewhere.
@@ -374,6 +374,14 @@ def entry_for(profile_name, profile, term, surface, sentence, url, title, follow
     # Bilingual dictionary, then Wiktionary (definitions in the target
     # language), then the monolingual dictionary of the source language.
     found = resolve(profile_name, profile, term, ("primary",))
+    if found and forms is not None and forms.italian and term.endswith("rsi") and term != surface.lower():
+        # The reflexive verb of the clicked word ("ti alzi" -> alzarsi): Apple
+        # answers with "alzare"; keep its "alzarsi" section, or else take
+        # Wiktionary's own entry rather than repeat the plain verb.
+        cut = only_form(found[0], term)
+        if not cut:
+            return wiktionary_note(forms, term, surface, sentence, url, title)
+        found = (cut, found[1], found[2])
     if not found:
         wiktionary = wiktionary_note(forms, term, surface, sentence, url, title)
         if wiktionary:
