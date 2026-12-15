@@ -16,6 +16,12 @@ if CommandLine.arguments.contains("--check-screen") {
     print(CGPreflightScreenCaptureAccess() ? "yes" : "no")
     exit(0)
 }
+// `--ocr-worker`: the text recognition helper Adit starts for itself (OCR.swift).
+if CommandLine.arguments.contains("--ocr-worker") {
+    OCR.serve()
+}
+// Writing to a helper that died must not end Adit.
+signal(SIGPIPE, SIG_IGN)
 
 SingleInstance.handOverIfRunning()
 Adit.bootstrap()
@@ -112,6 +118,8 @@ settings.onShiftLookupChanged = { rebuildMenu() }
 NotificationCenter.default.addObserver(forName: Settings.languageChanged, object: nil, queue: .main) { _ in rebuildMenu() }
 NotificationCenter.default.addObserver(forName: SetupWindow.completedChanged, object: nil, queue: .main) { _ in rebuildMenu() }
 rebuildMenu()
+// Text recognition helper, warmed up now so the first lookup is quick.
+OCR.shared.warmUp(languages: settings.pairs.map(\.source))
 // Python for the dictionary scripts: the system's, or fetched quietly once.
 PythonRuntime.shared.ensure()
 // Sentence audio from videos: keep the last seconds of sound in memory.

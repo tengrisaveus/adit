@@ -52,6 +52,11 @@ final class Lookup {
                 if let heard, hit.context.isVideo { self.cutSentence(heard, generation: mine) }
             } catch ScreenWord.Failure.permission {
                 await MainActor.run { self.popup.close(); Self.askForScreenRecording() }
+            } catch OCR.Failure.warmingUp {
+                await MainActor.run {
+                    self.popup.showMessage(T("Metin tanıma hazırlanıyor; birazdan tekrar dene.",
+                                             "Text recognition is getting ready; try again in a moment."), at: anchor)
+                }
             } catch {
                 await MainActor.run { self.popup.showMessage(T("İmlecin altında kelime bulunamadı.", "No word found under the pointer."), at: anchor) }
             }

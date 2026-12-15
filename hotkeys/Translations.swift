@@ -4,6 +4,7 @@ let translations: [String: (it: String, de: String, fr: String)] = [
     // Popup and alerts
     "Could not start Python: ": ("Impossibile avviare Python: ", "Python konnte nicht gestartet werden: ", "Impossible de lancer Python : "),
     "No word found under the pointer.": ("Nessuna parola sotto il puntatore.", "Unter dem Zeiger wurde kein Wort gefunden.", "Aucun mot sous le pointeur."),
+    "Text recognition is getting ready; try again in a moment.": ("Il riconoscimento del testo si sta preparando; riprova tra poco.", "Die Texterkennung wird vorbereitet; versuche es gleich noch einmal.", "La reconnaissance du texte se prépare ; réessayez dans un instant."),
     "The dictionary did not answer.": ("Il dizionario non ha risposto.", "Das Wörterbuch hat nicht geantwortet.", "Le dictionnaire n’a pas répondu."),
     "Adding…": ("Aggiunta…", "Wird hinzugefügt…", "Ajout…"),
     "Added ✓": ("Aggiunta ✓", "Hinzugefügt ✓", "Ajoutée ✓"),

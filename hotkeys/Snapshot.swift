@@ -127,7 +127,8 @@ enum Snapshot {
                 .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
             let strip = image.cropping(to: rect)!
             let pointer = CGPoint(x: (x - rect.minX) / rect.width, y: 1 - (y - rect.minY) / rect.height)
-            let found = ScreenWord.recognize(strip, at: pointer)
+            let lines = (try? OCR.shared.lines(in: strip, languages: Settings.shared.pairs.map(\.source), wait: 200)) ?? []
+            let found = ScreenWord.recognize(lines, at: pointer)
             try? "\(found?.0 ?? "-")\n\(found?.1 ?? "-")\n".write(toFile: args[i + 4], atomically: true, encoding: .utf8)
             exit(0)
         }

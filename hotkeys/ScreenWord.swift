@@ -1,7 +1,6 @@
 import AppKit
 import NaturalLanguage
 import ScreenCaptureKit
-import Vision
 
 /// Finds the word under the mouse pointer in any app: screenshot a strip
 /// around the pointer, OCR it, pick the word whose box holds the pointer and
@@ -19,8 +18,6 @@ enum ScreenWord {
         case permission(String)
         case nothing
     }
-
-    private static let wordPattern = try! NSRegularExpression(pattern: "[\\p{L}\\p{M}]+(?:['’][\\p{L}\\p{M}]+)?")
 
     static func atMouse() async throws -> Hit {
         // Video or reading, asked while the screen is read (browsers answer in ~0.2 s).
@@ -69,7 +66,8 @@ enum ScreenWord {
         // Vision uses normalized coordinates with a bottom-left origin.
         let pointer = CGPoint(x: (local.x - strip.minX) / strip.width,
                               y: 1 - (local.y - strip.minY) / strip.height)
-        guard let (word, sentence) = recognize(image, at: pointer) else { throw Failure.nothing }
+        let lines = try await readLines(image)
+        guard let (word, sentence) = recognize(lines, at: pointer) else { throw Failure.nothing }
         let profile = Settings.shared.pair(for: sentence)?.id ?? language(of: sentence)
         let context = await detection.value
         log("context: \(context.isVideo ? "video" : "reading") · \(context.appName ?? "?") \(context.url)")
@@ -77,23 +75,22 @@ enum ScreenWord {
                    picture: context.isVideo ? picture : nil, context: context)
     }
 
-    static func recognize(_ image: CGImage, at pointer: CGPoint) -> (String, String)? {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = recognitionLanguages(request)
-        request.usesLanguageCorrection = true
-        try? VNImageRequestHandler(cgImage: image).perform([request])
-        let lines = (request.results ?? []).compactMap { obs -> (VNRecognizedText, CGRect)? in
-            guard let text = obs.topCandidates(1).first else { return nil }
-            return (text, obs.boundingBox)
+    /// OCR of the strip in the helper process (OCR.swift), waited for off
+    /// Swift's cooperative threads.
+    static func readLines(_ image: CGImage) async throws -> [OCR.Line] {
+        let languages = Settings.shared.pairs.map(\.source)
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try OCR.shared.lines(in: image, languages: languages) })
+            }
         }
+    }
 
+    static func recognize(_ lines: [OCR.Line], at pointer: CGPoint) -> (String, String)? {
         var best: (word: String, line: Int, distance: CGFloat)?
-        for (index, (text, _)) in lines.enumerated() {
-            let string = text.string
-            for match in wordPattern.matches(in: string, range: NSRange(string.startIndex..., in: string)) {
-                guard let range = Range(match.range, in: string),
-                      let box = try? text.boundingBox(for: range)?.boundingBox else { continue }
+        for (index, line) in lines.enumerated() {
+            for word in line.words {
+                let box = word.box
                 let distance: CGFloat
                 if box.insetBy(dx: -0.004, dy: -0.02).contains(pointer) {
                     distance = 0
@@ -103,7 +100,7 @@ enum ScreenWord {
                     continue
                 }
                 if distance < 0.06, best == nil || distance < best!.distance {
-                    best = (String(string[range]), index, distance)
+                    best = (word.text, index, distance)
                 }
             }
         }
@@ -113,13 +110,13 @@ enum ScreenWord {
         // (two-line subtitles), top to bottom.
         // Visual rows: Vision may split one line into pieces (left to right)
         // or read a piece twice. Pieces overlapping vertically form a row.
-        let anchorBox = lines[best.line].1
+        let anchorBox = lines[best.line].box
         var rows: [(text: String, box: CGRect, hasWord: Bool)] = []
         let pieces = lines.enumerated().filter { _, line in
-            line.1.maxX > anchorBox.minX - 0.02 && line.1.minX < anchorBox.maxX + 0.02  // not a sidebar
+            line.box.maxX > anchorBox.minX - 0.02 && line.box.minX < anchorBox.maxX + 0.02  // not a sidebar
         }
-        for (index, piece) in pieces.sorted(by: { $0.element.1.minX < $1.element.1.minX }) {
-            let (text, box) = (piece.0.string, piece.1)
+        for (index, piece) in pieces.sorted(by: { $0.element.box.minX < $1.element.box.minX }) {
+            let (text, box) = (piece.text, piece.box)
             if let r = rows.firstIndex(where: { row in
                 let overlap = min(row.box.maxY, box.maxY) - max(row.box.minY, box.minY)
                 return overlap > min(row.box.height, box.height) * 0.5
@@ -149,15 +146,6 @@ enum ScreenWord {
             sentence = sentence.replacingOccurrences(of: #"(^|[.!?]\s+)lo\b"#, with: "$1Io", options: .regularExpression)
         }
         return (best.word, sentence)
-    }
-
-    /// Vision languages for the configured pairs' source languages (Italian
-    /// and English when none of them is supported).
-    private static func recognitionLanguages(_ request: VNRecognizeTextRequest) -> [String] {
-        let supported = (try? request.supportedRecognitionLanguages()) ?? []
-        let sources = Settings.shared.pairs.map(\.source)
-        let wanted = sources.compactMap { code in supported.first { $0.hasPrefix(code) } }
-        return wanted.isEmpty ? ["it-IT", "en-US"] : Array(NSOrderedSet(array: wanted)) as! [String]
     }
 
     private static func language(of text: String) -> String {
