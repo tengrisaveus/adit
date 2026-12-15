@@ -291,11 +291,14 @@ final class LookupPopup: NSObject {
     }
 
     private func resize() {
+        let screen = NSScreen.screens.first { NSMouseInRect(anchor, $0.frame, false) } ?? NSScreen.main!
+        let cap = (screen.visibleFrame.height * 0.6).rounded()
+        if model.maxEntriesHeight != cap { model.maxEntriesHeight = cap }
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
-        let screen = NSScreen.screens.first { NSMouseInRect(anchor, $0.frame, false) } ?? NSScreen.main!
         var origin = NSPoint(x: anchor.x - 24, y: anchor.y - 18 - size.height)
         if origin.y < screen.visibleFrame.minY { origin.y = anchor.y + 18 }  // no room below: above
+        origin.y = max(min(origin.y, screen.visibleFrame.maxY - size.height - 8), screen.visibleFrame.minY + 8)
         origin.x = min(max(origin.x, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - size.width - 8)
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
@@ -339,6 +342,21 @@ final class PopupModel: ObservableObject {
     @Published var video = false
     /// Once: a word from a video while screenshot or sentence audio is off.
     @Published var hint = false
+    @Published var maxEntriesHeight: CGFloat = 600
+}
+
+/// As tall as its content, up to cap; a ScrollView inside scrolls the rest.
+struct CappedHeight: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: size.width, height: min(size.height, cap))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
 }
 
 struct PopupView: View {
@@ -357,9 +375,18 @@ struct PopupView: View {
                 Text(text).font(.system(size: 13)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .entries(let entries):
-                ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
-                    if index > 0 { Divider().padding(.vertical, 2) }
-                    entryView(entry, index: index)
+                // Words with several entries ("found") can be taller than the screen.
+                CappedHeight(cap: model.maxEntriesHeight) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 11) {
+                            ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                                if index > 0 { Divider().padding(.vertical, 2) }
+                                entryView(entry, index: index)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
                 footer
             }

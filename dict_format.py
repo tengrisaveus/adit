@@ -250,6 +250,46 @@ def only_form(xhtml_bytes, form):
     return ET.tostring(root, encoding="utf-8")
 
 
+PHRASE_BLOCKS = {"t_phrases": "phrase", "t_phrasalVerbs": "phrasal verb"}
+
+
+def phrase_labels(text):
+    """The spellings a phrase's heading stands for: "look forward to | ... |"
+    -> {"look forward to"}, "kick ass (or kick butt)" -> both."""
+    text = re.sub(r"\|[^|]*\|", " ", text).replace("’", "'").lower()
+    also = re.findall(r"\((?:also|or)\s+([^)]*)\)", text)
+    return {clean(x) for x in [re.sub(r"\([^)]*\)", " ", text), *also]} - {""}
+
+
+def only_phrase(xhtml_bytes, phrase):
+    """An English entry cut down to one phrase, as an entry of its own, or
+    None. "give up" is a section of "give"; "chafing dish" already is an
+    entry and stays whole."""
+    root = ET.fromstring(xhtml_bytes)
+    entry = next((e for e in root.iter() if e.tag.endswith("entry")), None)
+    if entry is None:
+        return None
+    wanted = clean(phrase).replace("’", "'").lower()
+    if clean(entry.attrib.get(D_TITLE, "")).replace("’", "'").lower() == wanted:
+        return xhtml_bytes
+    for block in [e for e in entry.iter() if has_class(e, "subEntryBlock")]:
+        kind = next((name for cls, name in PHRASE_BLOCKS.items() if has_class(block, cls)), None)
+        if not kind:
+            continue
+        for section in [e for e in block if has_class(e, "subEntry")]:
+            if not len(section) or wanted not in phrase_labels(text_of(section[0])):
+                continue
+            for child in list(entry):
+                entry.remove(child)
+            entry.set(D_TITLE, phrase)
+            ET.SubElement(entry, "span", {"class": "hw"}).text = phrase
+            group = ET.SubElement(entry, "span", {"class": "sg"})
+            ET.SubElement(group, "span", {"class": "pos"}).text = kind
+            group.append(section)
+            return ET.tostring(root, encoding="utf-8")
+    return None
+
+
 def format_xhtml(profile, xhtml_bytes):
     entry = find_entry(xhtml_bytes)
 

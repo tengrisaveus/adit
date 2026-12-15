@@ -13,7 +13,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from dict_format import bold_whole_word, format_xhtml, only_form, summarize
+from dict_format import bold_whole_word, format_xhtml, only_form, only_phrase, phrase_labels, summarize
 from safari_anki import bold_selection, shorten, source_link
 
 
@@ -45,6 +45,29 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(s["part_of_speech"], "pronominal verb")
         self.assertEqual(s["definition"], "<i>(dal letto)</i> to get up")
         self.assertIsNone(only_form(xhtml, "lavarsi"))
+
+    PHRASES = b"""<html xmlns:d="http://www.apple.com/DTDs/DictionaryService-1.0.rng"><body>
+<d:entry d:title="give"><span class="hw">give</span><span class="sg"><span class="se1"><span class="pos">verb</span>
+<span class="msDict"><span class="df">hand over to</span></span></span></span>
+<span class="subEntryBlock t_phrasalVerbs"><span class="gp">PHRASAL VERBS</span>
+<span class="subEntry"><span class="l">give up </span><span class="msDict"><span class="df">cease making an effort</span>
+<span class="eg"><span class="ex">he did not give up easily</span></span></span></span>
+<span class="subEntry"><span class="x_xoh">give up on | \xcb\x8con |</span><span class="msDict"><span class="df">stop having faith</span></span></span>
+</span></d:entry></body></html>"""
+
+    def test_only_phrase(self):
+        cut = only_phrase(self.PHRASES, "give up")
+        s = summarize("en", cut)
+        self.assertEqual(s["headword"], "give up")
+        self.assertEqual(s["part_of_speech"], "phrasal verb")
+        self.assertEqual(s["definition"], "cease making an effort")
+        self.assertNotIn("hand over", format_xhtml("en", cut))
+        self.assertEqual(summarize("en", only_phrase(self.PHRASES, "give up on"))["definition"], "stop having faith")
+        self.assertIsNone(only_phrase(self.PHRASES, "give in"))
+        self.assertEqual(only_phrase(self.PHRASES, "give"), self.PHRASES)  # its own entry: whole
+
+    def test_phrase_labels(self):
+        self.assertEqual(phrase_labels("kick ass (or kick butt)"), {"kick ass", "kick butt"})
 
     def test_english(self):
         s = summarize("en", self.fixture("english.xhtml"))

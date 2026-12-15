@@ -35,8 +35,8 @@ verb form, a small screenshot and, from a video, the line as it was spoken.
 - **Setup assistant and settings** in English, Turkish, Italian, German and
   French (the Mac's language by default).
 
-Definitions come from the dictionaries Apple ships with macOS; phrases, verb
-forms and words Apple lacks come from Wiktionary ([kaikki.org](https://kaikki.org/)
+Definitions come from the dictionaries Apple ships with macOS (English phrases
+too); verb forms, other phrases and words Apple lacks come from Wiktionary ([kaikki.org](https://kaikki.org/)
 data, CC BY-SA), downloaded by the app per language pair.
 
 ## Install

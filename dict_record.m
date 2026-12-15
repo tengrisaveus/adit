@@ -75,10 +75,19 @@ int main(int argc, const char *argv[]) {
             return 0;
         }
 
+        // --all <dictionary> <word> [required-text]: every record whose headword
+        // is the word (lead¹, lead²), each followed by a record separator.
+        BOOL all = argc > 1 && strcmp(argv[1], "--all") == 0;
+        if (all) {
+            argc--;
+            argv++;
+        }
+
         if (argc != 3 && argc != 4) {
             fprintf(stderr, "Usage: dict_record <dictionary-short-name-or-identifier> <word> [required-text]\n");
             fprintf(stderr, "       required-text: only records whose XHTML contains it,\n");
             fprintf(stderr, "       e.g. 'id=\"i_' for the Italian side of Italian - English\n");
+            fprintf(stderr, "       dict_record --all <dictionary> <word> [required-text]\n");
             fprintf(stderr, "       dict_record --list\n");
             free(values);
             CFRelease(dictionaries);
@@ -143,6 +152,24 @@ int main(int argc, const char *argv[]) {
             CFRelease(dictionaries);
             dlclose(handle);
             return 1;
+        }
+
+        if (all) {
+            for (id candidate in usable) {
+                CFTypeRef record = (__bridge CFTypeRef)candidate;
+                CFStringRef headwordRef = getHeadword(record);
+                if (!headwordRef ||
+                    [(__bridge NSString *)headwordRef caseInsensitiveCompare:word] != NSOrderedSame) continue;
+                CFStringRef xhtml = copyData(record, 0);
+                if (!xhtml) continue;
+                printf("%s\x1e", [(__bridge NSString *)xhtml UTF8String]);
+                CFRelease(xhtml);
+            }
+            CFRelease(records);
+            free(values);
+            CFRelease(dictionaries);
+            dlclose(handle);
+            return 0;
         }
 
         CFTypeRef chosenRecord = NULL;

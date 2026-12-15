@@ -179,6 +179,15 @@ enum Snapshot {
                 popup.setKind(video: true)
             }))
         }
+        // Several entries of one word: taller than the popup may be, so they scroll.
+        jobs.append(("popup-many", {
+            NSApp.appearance = NSAppearance(named: .aqua)
+            let long = "perceive with the eyes; discern visually (someone or something), especially after a deliberate search or by chance"
+            popup.show(entries: (1...4).map { n in
+                ["Word": "found", "PartOfSpeech": "verb \(n)", "Definition": "<ol><li>\(long)</li><li>\(long)</li><li>\(long)</li></ol>",
+                 "Sentence": "We <b>found</b> it."]
+            }, sentence: "", word: "found", profile: "en")
+        }))
         // The one-time hint, for a word from a video with screenshot or audio off.
         jobs.append(("popup-hint", {
             NSApp.appearance = NSAppearance(named: .aqua)

@@ -19,6 +19,14 @@ from italian_forms import (DB_PATH, Forms, _regular_participle, analyse,  # noqa
 HAS_DATA = os.path.exists(DB_PATH)
 
 
+class EnglishApostropheTests(unittest.TestCase):
+    def test_no_elision(self):
+        forms = Forms("/nonexistent", "en")
+        self.assertEqual(candidate_terms("don't", "", forms), ["don't"])
+        self.assertEqual(candidate_terms("dog\u2019s", "", forms), ["dog", "dog's"])
+        self.assertEqual(candidate_terms("it's", "", forms), ["it's"])
+
+
 class LabelTests(unittest.TestCase):
     def test_labels(self):
         self.assertEqual(label("first-person singular conditional"),

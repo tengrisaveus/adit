@@ -144,6 +144,8 @@ USELESS_GLOSSES = ("compound of", "inflection of", "plural of", "feminine of", "
                    "elided form of", "misspelling of")
 TOKEN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 CLITIC_INFINITIVE = re.compile(r"r(?:ne|ci|vi|si|mi|ti|lo|la|li|le|gli|glie\w+|[mtcsv]e(?:lo|la|li|le|ne))$")
+S_CONTRACTIONS = {"it's", "he's", "she's", "that's", "there's", "here's", "what's", "who's",
+                  "where's", "when's", "why's", "how's", "let's"}
 ELISION = re.compile(r"^([^\W\d_]+)['’]([^\W\d_].*)$")
 
 
@@ -193,7 +195,13 @@ def candidate_terms(word, sentence="", forms=None):
                  if not r[0].endswith("rsi") and "negativo" not in r[1]]  # "non porti" is porsi's
         terms.extend(l for l in dict.fromkeys(verbs) if l not in terms and _main_lemma(forms, l))
     elided = ELISION.match(w)
-    if elided:
+    if elided and forms.lang == "en":
+        # English has no elided article: "don't" is one word, not "t", and
+        # "dog's" is about "dog" ("it's" is not about "it").
+        if w.endswith("'s") and w not in S_CONTRACTIONS:
+            terms.append(w[:-2])
+        terms.append(w)
+    elif elided:
         if forms.glosses(w):
             terms.append(w)
         terms.append(elided.group(2))

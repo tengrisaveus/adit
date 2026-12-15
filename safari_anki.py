@@ -284,9 +284,10 @@ def forms_for(profile_name, profile):
     return _FORMS[key]
 
 
-def resolve(profile_name, profile, word, which=("primary", "fallback")):
+def resolve(profile_name, profile, word, which=("primary", "fallback"), record=""):
     """lookup() that returns None instead of exiting. which: the bilingual
-    ("primary") and/or the monolingual ("fallback") dictionary."""
+    ("primary") and/or the monolingual ("fallback") dictionary. record: the
+    id of one entry among several with the same headword (other_entries)."""
     if not os.path.exists(HELPER):
         out("dict_record is not built - run `make` in the project folder.")
     pair = settings_of(profile_name, profile)
@@ -301,13 +302,62 @@ def resolve(profile_name, profile, word, which=("primary", "fallback")):
             continue
         # "dictionary_filter": only the Italian side of Italian - English.
         extra = [profile["dictionary_filter"]] if index == 0 and profile.get("dictionary_filter") else []
+        if record:
+            extra = [f'id="{record}"']
         result = subprocess.run([HELPER, name, word, *extra], capture_output=True)
-        if extra and result.returncode != 0 and profile.get("filter_guessed"):
+        if extra and not record and result.returncode != 0 and profile.get("filter_guessed"):
             # A direction filter guessed for a dictionary we have not seen may
             # be wrong; an unfiltered entry beats none.
             result = subprocess.run([HELPER, name, word], capture_output=True)
         if result.returncode == 0 and result.stdout.strip():
             return result.stdout, formatter, tag
+    return None
+
+
+ENTRY_ID = re.compile(r'<d:entry\b[^>]*?\bid="([^"]+)"[^>]*?\bd:title="([^"]*)"')
+MAX_OTHER_ENTRIES = 3
+
+
+def apple_records(profile, word):
+    """Every entry of the profile's own Apple dictionary filed under word."""
+    extra = [profile["dictionary_filter"]] if profile.get("dictionary_filter") else []
+    result = subprocess.run([HELPER, "--all", profile["dictionary"], word, *extra], capture_output=True)
+    if result.returncode != 0:
+        return []
+    return [x for x in result.stdout.split(b"\x1e") if x.strip()]
+
+
+def other_entries(profile_name, profile, term, forms):
+    """The further Apple entries of a word, as terms for entry_for(): "lead"
+    the metal besides "lead" the verb, "see" besides "saw" the tool. The entry
+    is named by its id ("lead#m_en_gbus0570340")."""
+    if " " in term or "'" in term or not settings_of(profile_name, profile)["apple"]:
+        return []
+    # A word it is only a variant spelling of ("lead": lede) is left out.
+    titles = {term.lower()} | {lemma.lower() for lemma, _ in (forms.lookup(term) if forms else [])}
+    found = [ENTRY_ID.search(x.decode("utf-8", "replace")) for x in apple_records(profile, term)]
+    return [f"{term}#{m.group(1)}" for m in found[1:]
+            if m and html.unescape(m.group(2)).lower() in titles]
+
+
+def apple_phrase(profile_name, profile, term, surface, sentence, url, title):
+    """Note for a phrase or contraction from Apple's English dictionary: its
+    own entry ("chafing dish") or its section of a word's ("give up")."""
+    from dict_format import only_phrase
+    pair = settings_of(profile_name, profile)
+    if not pair["apple"] or pair["source"] != "en" or pair["format"] != "en":
+        return None
+    for xhtml in apple_records(profile, term):
+        cut = only_phrase(xhtml, term)
+        if not cut:
+            continue
+        fields, tags = build_note(profile_name, surface, sentence, url, title, cut, pair["format"])
+        if not fields["Definition"]:
+            continue
+        if sentence:
+            fields["Sentence"] = bold_any(shorten(sentence, surface, MAX_WORDS), term, surface)
+            tags = [t for t in tags if t != "dict-sentence"]
+        return fields, tags
     return None
 
 
@@ -366,11 +416,23 @@ XREF = re.compile(r'class="xr(?:\s[^"]*)?"[^>]*>(?:<[^>]+>)*([^<]+)')  # the tar
 
 def entry_for(profile_name, profile, term, surface, sentence, url, title, follow=True):
     """(fields, tags) for one lookup term, or None. Phrases and elided tokens
-    ("all'epoca") come from Wiktionary; single words from Apple's dictionary
-    first, then Wiktionary (e.g. "astenia") — each only if switched on."""
+    ("all'epoca") come from Wiktionary, English ones from Apple's dictionary
+    if it has them; single words from Apple's dictionary first, then
+    Wiktionary (e.g. "astenia") — each only if switched on."""
     forms = forms_for(profile_name, profile)
     if forms is not None and (" " in term or "'" in term):
-        return wiktionary_note(forms, term, surface, sentence, url, title)
+        return (apple_phrase(profile_name, profile, term, surface, sentence, url, title)
+                or wiktionary_note(forms, term, surface, sentence, url, title))
+    term, _, record = term.partition("#")
+    if record:
+        # One particular entry (other_entries); a stub ("past of see") is no card.
+        found = resolve(profile_name, profile, term, ("primary",), record)
+        built = found and build_note(profile_name, surface, sentence, url, title, *found, forms)
+        if not built or not built[0]["Definition"]:
+            return None
+        if built[0]["Word"].lower() == surface.lower():
+            built[0]["Form"] = ""  # "saw" the tool is no past tense
+        return built
     # Bilingual dictionary, then Wiktionary (definitions in the target
     # language), then the monolingual dictionary of the source language.
     found = resolve(profile_name, profile, term, ("primary",))
@@ -416,9 +478,20 @@ def candidate_entries(profile_name, profile, word, sentence, url, title):
     entries, seen = [], set()
     for term in terms:
         found = entry_for(profile_name, profile, term, word, sentence, url, title)
-        if found and found[0]["Word"].lower() not in seen:
-            seen.add(found[0]["Word"].lower())
-            entries.append({"term": term, "fields": found[0], "tags": found[1]})
+        if not found or found[0]["Word"].lower() in seen:
+            continue
+        group = [{"term": term, "fields": found[0], "tags": found[1]}]
+        # The same spelling as another word: "lead" the metal, after the verb.
+        if "wiktionary" not in found[1] and not (forms is not None and forms.italian and term.endswith("rsi")):
+            for other in other_entries(profile_name, profile, term, forms):
+                if len(group) > MAX_OTHER_ENTRIES:
+                    break
+                more = entry_for(profile_name, profile, other, word, sentence, url, title)
+                if (more and more[0]["Word"].lower() not in seen
+                        and all(more[0]["Definition"] != e["fields"]["Definition"] for e in group)):
+                    group.append({"term": other, "fields": more[0], "tags": more[1]})
+        seen.update(e["fields"]["Word"].lower() for e in group)
+        entries.extend(group)
     return entries
 
 
