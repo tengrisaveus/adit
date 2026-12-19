@@ -186,7 +186,8 @@ def candidate_terms(word, sentence="", forms=None):
     # After a pronoun or "non" the word is a verb: "mi manca" is mancare, not
     # the noun "manca"; "mi serve" is servire, not "serva". The noun stays as
     # the next reading.
-    if forms.italian and w in tokens and _verb_context(tokens, tokens.index(w)):
+    verb_context = forms.italian and w in tokens and _verb_context(tokens, tokens.index(w))
+    if verb_context:
         at = tokens.index(w)
         # "me la porta": "la porta" is not the door here.
         if tokens[at - 1] in {"lo", "la", "li", "le"}:
@@ -207,6 +208,10 @@ def candidate_terms(word, sentence="", forms=None):
         terms.append(elided.group(2))
     else:
         terms.append(w)
+        if forms.italian and not verb_context:
+            # A gender or number form of an adjective or noun: "scema" is
+            # also scemo, though the dictionary only answers with scemare.
+            terms.extend(_word_lemmas(forms, w))
     if reflexive and not reflexive["certain"]:
         terms.append(reflexive["lemma"])
     return list(dict.fromkeys(terms))
@@ -333,6 +338,21 @@ MODALS = {"dovere", "potere", "volere", "sapere"}
 CLITICS_BEFORE_VERB = {"mi", "ti", "ci", "vi", "si", "ne", "non"}
 # "me lo dice", "te la porto", "se ne va": the first pronoun of a pair.
 CLITIC_PAIR = {"me", "te", "ce", "ve", "se", "glie"}
+
+
+def _word_lemmas(forms, word):
+    """Adjectives and nouns word is a form of ("scema" -> scemo, "belle" ->
+    bello): no verbs, and no past participle's adjective ("tentata" ->
+    tentato, already the verb tentare)."""
+    found = []
+    for lemma, description in forms.lookup(word):
+        if (lemma == word or forms.label(description) or not forms.glosses(lemma)
+                or not _main_lemma(forms, lemma)):
+            continue
+        if any(_participle(forms.label(d)) for _, d in forms.lookup(lemma)):
+            continue
+        found.append(lemma)
+    return list(dict.fromkeys(found))
 
 
 def _main_lemma(forms, lemma):

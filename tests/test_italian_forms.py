@@ -44,6 +44,31 @@ class EnglishFormTests(unittest.TestCase):
         self.assertEqual(analyse("gave", "", "give", self.forms)["text"], "gave → simple past")
 
 
+class WordLemmaTests(unittest.TestCase):
+    """"scema" is scemare's present and scemo's feminine: both are readings."""
+
+    def setUp(self):
+        self.forms = Forms("/nonexistent", "it")
+        self.forms.db = sqlite3.connect(":memory:")
+        self.forms.db.execute("create table forms (form, lemma, description)")
+        self.forms.db.execute("create table glosses (word, pos, glosses)")
+        self.forms.db.executemany("insert into forms values (?, ?, ?)", [
+            ("scema", "scemare", "third-person singular present indicative"),
+            ("scema", "scemo", "feminine singular"),
+            ("tentata", "tentato", "feminine singular"),
+            ("tentato", "tentare", "past participle")])
+        self.forms.db.executemany("insert into glosses values (?, ?, ?)", [
+            ("scemare", "v", '["to lessen"]'), ("scemo", "adj", '["stupid"]'),
+            ("tentato", "adj", '["attempted"]'), ("tentare", "v", '["to try"]')])
+
+    def test_adjective_after_the_word(self):
+        self.assertEqual(candidate_terms("scema", "grassa, brutta e scema", self.forms),
+                         ["scema", "scemo"])
+
+    def test_participle_adjective_left_out(self):
+        self.assertEqual(candidate_terms("tentata", "ha tentata la fuga", self.forms), ["tentata"])
+
+
 class LabelTests(unittest.TestCase):
     def test_labels(self):
         self.assertEqual(label("first-person singular conditional"),
