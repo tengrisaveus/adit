@@ -14,6 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from dict_format import bold_whole_word, format_xhtml, only_form, only_phrase, phrase_labels, summarize
+import safari_anki
 from safari_anki import bold_selection, shorten, source_link
 
 
@@ -147,6 +148,35 @@ class FormatterTests(unittest.TestCase):
     def test_not_a_dictionary_entry(self):
         with self.assertRaises(ValueError):
             format_xhtml("en", b"<html><body><p>nope</p></body></html>")
+
+
+class HyphenTests(unittest.TestCase):
+    """A hyphenated word is looked up whole, and by its parts only when no
+    dictionary has it. entry_for stands in for the dictionaries."""
+
+    def setUp(self):
+        known = {"self-loathing", "post", "credits"}
+        self.saved = safari_anki.entry_for, safari_anki.forms_for
+        safari_anki.forms_for = lambda *a: None
+        safari_anki.entry_for = lambda p, pr, term, *a: (
+            ({"Word": term, "Definition": term}, ["wiktionary"]) if term in known else None)
+
+    def tearDown(self):
+        safari_anki.entry_for, safari_anki.forms_for = self.saved
+
+    def words(self, word):
+        return [e["fields"]["Word"] for e in safari_anki.candidate_entries("en", {}, word, "", "", "")]
+
+    def test_compound_whole(self):
+        self.assertEqual(self.words("self-loathing"), ["self-loathing"])
+
+    def test_parts_when_compound_is_unknown(self):
+        self.assertEqual(self.words("post-credits"), ["post", "credits"])
+        self.assertEqual(self.words("zorbly-credits"), ["credits"])
+
+    def test_part_is_bold_in_sentence(self):
+        self.assertEqual(bold_selection("the post-credits scene", "credits"),
+                         "the post-<b>credits</b> scene")
 
 
 if __name__ == "__main__":

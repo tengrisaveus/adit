@@ -175,7 +175,10 @@ final class OCR {
 
     // MARK: Helper side
 
-    private static let wordPattern = try! NSRegularExpression(pattern: "[\\p{L}\\p{M}]+(?:['’][\\p{L}\\p{M}]+)?")
+    // Hyphenated words stay whole ("self-loathing"); the lookup falls back to
+    // their parts when no dictionary has the compound.
+    private static let wordPattern = try! NSRegularExpression(
+        pattern: "[\\p{L}\\p{M}]+(?:['’][\\p{L}\\p{M}]+)?(?:[-‐‑][\\p{L}\\p{M}]+(?:['’][\\p{L}\\p{M}]+)?)*")
 
     /// `Adit --ocr-worker`: one JSON request per stdin line, one JSON answer
     /// per stdout line. Ends when Adit closes stdin (or exits).

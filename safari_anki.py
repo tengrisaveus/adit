@@ -492,7 +492,17 @@ def candidate_entries(profile_name, profile, word, sentence, url, title):
                     group.append({"term": other, "fields": more[0], "tags": more[1]})
         seen.update(e["fields"]["Word"].lower() for e in group)
         entries.extend(group)
+    if not entries and HYPHEN.search(word):
+        # A compound no dictionary has ("post-credits"): its parts.
+        for part in HYPHEN.split(word):
+            for entry in candidate_entries(profile_name, profile, part, sentence, url, title):
+                if entry["fields"]["Word"].lower() not in seen:
+                    seen.add(entry["fields"]["Word"].lower())
+                    entries.append(entry)
     return entries
+
+
+HYPHEN = re.compile("[-‐‑]")
 
 
 def layout(fields):
