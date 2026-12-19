@@ -7,6 +7,7 @@ without it.
 
 import os
 import pathlib
+import sqlite3
 import sys
 import unittest
 
@@ -25,6 +26,22 @@ class EnglishApostropheTests(unittest.TestCase):
         self.assertEqual(candidate_terms("don't", "", forms), ["don't"])
         self.assertEqual(candidate_terms("dog\u2019s", "", forms), ["dog", "dog's"])
         self.assertEqual(candidate_terms("it's", "", forms), ["it's"])
+
+
+class EnglishFormTests(unittest.TestCase):
+    def setUp(self):
+        self.forms = Forms("/nonexistent", "en")
+        self.forms.db = sqlite3.connect(":memory:")
+        self.forms.db.execute("create table forms (form, lemma, description)")
+        self.forms.db.executemany("insert into forms values (?, ?, ?)", [
+            ("grove", "grave", "simple past"), ("gave", "give", "simple past")])
+
+    def test_word_as_it_stands_has_no_form(self):
+        self.assertEqual(analyse("grove", "", "grove", self.forms)["text"], "")
+        self.assertEqual(analyse("Grove", "", "grove", self.forms)["text"], "")
+
+    def test_inflected_word_keeps_its_form(self):
+        self.assertEqual(analyse("gave", "", "give", self.forms)["text"], "gave → simple past")
 
 
 class LabelTests(unittest.TestCase):

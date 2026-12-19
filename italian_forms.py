@@ -524,6 +524,10 @@ def analyse(word, sentence="", lemma=None, forms=None):
     """-> {"text": "ha tentato → passato prossimo · 3ª persona singolare",
            "lemma": "tentare", "compound": True}; text is "" if unknown."""
     forms = forms or Forms()
+    if lemma and not forms.italian and word.lower() == lemma.lower():
+        # The card is about the word as it stands. A form spelled the same
+        # belongs to another entry: "grove" the wood is no past of "grave".
+        return {"text": "", "lemma": lemma, "compound": False}
     if lemma and lemma.lower().endswith("rsi") and forms.italian:
         found = reflexive_reading(word, sentence, forms)
         if found and found["lemma"] == lemma.lower():
