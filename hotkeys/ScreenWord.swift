@@ -67,8 +67,8 @@ enum ScreenWord {
         let pointer = CGPoint(x: (local.x - strip.minX) / strip.width,
                               y: 1 - (local.y - strip.minY) / strip.height)
         let lines = try await readLines(image)
-        guard let (word, sentence) = recognize(lines, at: pointer) else { throw Failure.nothing }
-        let profile = Settings.shared.pair(for: sentence)?.id ?? language(of: sentence)
+        guard let (word, sentence, closest) = recognize(lines, at: pointer) else { throw Failure.nothing }
+        let profile = Settings.shared.pair(for: sentence, closest: closest)?.id ?? language(of: sentence)
         let context = await detection.value
         log("context: \(context.isVideo ? "video" : "reading") · \(context.appName ?? "?") \(context.url)")
         return Hit(word: word, sentence: sentence, profile: profile,
@@ -86,10 +86,11 @@ enum ScreenWord {
         }
     }
 
-    static func recognize(_ lines: [OCR.Line], at pointer: CGPoint) -> (String, String)? {
-        var best: (word: String, line: Int, distance: CGFloat)?
+    /// The word, its sentence, and the text right around it (see `closest`).
+    static func recognize(_ lines: [OCR.Line], at pointer: CGPoint) -> (word: String, sentence: String, closest: [String])? {
+        var best: (word: String, line: Int, index: Int, distance: CGFloat)?
         for (index, line) in lines.enumerated() {
-            for word in line.words {
+            for (position, word) in line.words.enumerated() {
                 let box = word.box
                 let distance: CGFloat
                 if box.insetBy(dx: -0.004, dy: -0.02).contains(pointer) {
@@ -100,7 +101,7 @@ enum ScreenWord {
                     continue
                 }
                 if distance < 0.06, best == nil || distance < best!.distance {
-                    best = (word.text, index, distance)
+                    best = (word.text, index, position, distance)
                 }
             }
         }
@@ -145,7 +146,33 @@ enum ScreenWord {
         if Settings.shared.pairs.contains(where: { $0.source == "it" }) {
             sentence = sentence.replacingOccurrences(of: #"(^|[.!?]\s+)lo\b"#, with: "$1Io", options: .regularExpression)
         }
-        return (best.word, sentence)
+        return (best.word, sentence, closest(to: best.index, in: lines[best.line]))
+    }
+
+    /// What tells the word's language best, nearest first: the brackets it
+    /// stands in, or its line without the bracketed parts; then the whole
+    /// line. Pieces too short to tell a language from are left out.
+    static func closest(to index: Int, in line: OCR.Line) -> [String] {
+        let text = line.text
+        // Where the word stands: words are in reading order, so search on from the one before.
+        var range = text.startIndex..<text.startIndex
+        for word in line.words[...index] {
+            guard let next = text.range(of: word.text, range: range.upperBound..<text.endIndex) else { return [] }
+            range = next
+        }
+        func words(_ s: String) -> Int { s.split { !$0.isLetter }.count }
+        let before = text[..<range.lowerBound], after = text[range.upperBound...]
+        let open = before.lastIndex(of: "("), closed = before.lastIndex(of: ")")
+        var found: [String] = []
+        if let open, closed.map({ $0 < open }) ?? true {
+            let inside = String(text[text.index(after: open)..<(after.firstIndex(of: ")") ?? text.endIndex)])
+            if words(inside) >= 2 { found.append(inside) }
+        } else {
+            let outside = text.replacingOccurrences(of: #"\([^()]*(\)|$)"#, with: " ", options: .regularExpression)
+            if words(outside) >= 3 { found.append(outside) }
+        }
+        if words(text) >= 3, found.last != text { found.append(text) }
+        return found
     }
 
     private static func language(of text: String) -> String {

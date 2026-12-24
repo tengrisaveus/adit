@@ -117,7 +117,7 @@ enum Snapshot {
             }
             return
         }
-        // `--ocr IMAGE X Y OUT`: the word and sentence OCR finds at pixel (X, Y), written to OUT.
+        // `--ocr IMAGE X Y OUT`: the word, sentence and language pair OCR finds at pixel (X, Y), written to OUT.
         if let i = args.firstIndex(of: "--ocr"), i + 4 < args.count,
            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[i + 1]) as CFURL, nil),
            let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
@@ -129,7 +129,8 @@ enum Snapshot {
             let pointer = CGPoint(x: (x - rect.minX) / rect.width, y: 1 - (y - rect.minY) / rect.height)
             let lines = (try? OCR.shared.lines(in: strip, languages: Settings.shared.pairs.map(\.source), wait: 200)) ?? []
             let found = ScreenWord.recognize(lines, at: pointer)
-            try? "\(found?.0 ?? "-")\n\(found?.1 ?? "-")\n".write(toFile: args[i + 4], atomically: true, encoding: .utf8)
+            let profile = found.flatMap { Settings.shared.pair(for: $0.sentence, closest: $0.closest)?.id } ?? "-"
+            try? "\(found?.word ?? "-")\n\(found?.sentence ?? "-")\n\(profile)\n".write(toFile: args[i + 4], atomically: true, encoding: .utf8)
             exit(0)
         }
         guard let index = args.firstIndex(of: "--snapshot"), index + 1 < args.count else { return }

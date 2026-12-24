@@ -47,7 +47,7 @@ final class Lookup {
                     self.popup.setKind(video: hit.context.isVideo)
                     self.popup.showLoading(at: anchor, word: hit.word)
                 }
-                self.preview()
+                self.preview(tryOthers: true)
                 // The spoken sentence only belongs on cards from a video.
                 if let heard, hit.context.isVideo { self.cutSentence(heard, generation: mine) }
             } catch ScreenWord.Failure.permission {
@@ -81,15 +81,32 @@ final class Lookup {
         }
     }
 
-    private func preview() {
-        guard let current else { return }
+    /// tryOthers: a word the detected language's dictionary lacks is looked up
+    /// in the other source languages too (not when the language was chosen).
+    private func preview(tryOthers: Bool = false) {
+        guard var current else { return }
         let mine = generation
+        var others: [String] = []
+        if tryOthers, Settings.shared.language == "auto" {
+            var sources = Set(Settings.shared.pairs.filter { $0.id == current.profile }.map(\.source))
+            others = Settings.shared.pairs.filter { sources.insert($0.source).inserted }.map(\.id)
+        }
         work.async {
-            let result = self.runPython(["--json", "--entries"], profile: current.profile,
-                                        payload: ["word": current.hit.word, "sentence": current.hit.sentence,
-                                                  "source": current.source])
+            func look(_ profile: String) -> String {
+                self.runPython(["--json", "--entries"], profile: profile,
+                               payload: ["word": current.hit.word, "sentence": current.hit.sentence,
+                                         "source": current.source])
+            }
+            var result = look(current.profile)
+            if result.hasPrefix("No dictionary entry") {
+                for other in others {
+                    let answer = look(other)
+                    if answer.hasPrefix("{") { result = answer; current.profile = other; break }
+                }
+            }
             DispatchQueue.main.async {
                 guard mine == self.generation else { return }
+                self.current?.profile = current.profile  // "+" adds to this pair's deck
                 if let data = result.data(using: .utf8),
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let entries = json["entries"] as? [[String: Any]], !entries.isEmpty {

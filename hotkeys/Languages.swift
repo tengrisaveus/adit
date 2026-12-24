@@ -179,13 +179,20 @@ enum Languages {
     }
 
     /// Which configured pair a piece of text belongs to (by its language).
-    static func pair(for text: String, among pairs: [LanguagePair]) -> LanguagePair? {
+    /// closest: the text right around the word, nearest first. A dictionary
+    /// card mixes languages ("(far cessare di ardere) to blow out"), so the
+    /// first of these with a clear language decides before the whole text does.
+    static func pair(for text: String, closest: [String] = [], among pairs: [LanguagePair]) -> LanguagePair? {
         guard !pairs.isEmpty else { return nil }
         let sources = Set(pairs.map(\.source))
-        let recognizer = NLLanguageRecognizer()
-        recognizer.languageConstraints = sources.map { NLLanguage(rawValue: $0) }
-        recognizer.processString(text)
-        let detected = recognizer.dominantLanguage?.rawValue
+        func detect(_ text: String) -> (source: String, confidence: Double)? {
+            let recognizer = NLLanguageRecognizer()
+            recognizer.languageConstraints = sources.map { NLLanguage(rawValue: $0) }
+            recognizer.processString(text)
+            return recognizer.languageHypotheses(withMaximum: 1).first.map { ($0.key.rawValue, $0.value) }
+        }
+        let clear = closest.lazy.compactMap(detect).first { $0.confidence >= 0.8 }
+        let detected = (clear ?? detect(text))?.source
         return pairs.first { $0.source == detected } ?? pairs.first
     }
 }

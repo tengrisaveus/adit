@@ -83,9 +83,9 @@ final class Settings: ObservableObject {
     }
 
     /// The pair for a piece of text: the fixed choice, or by its language.
-    func pair(for text: String) -> LanguagePair? {
+    func pair(for text: String, closest: [String] = []) -> LanguagePair? {
         if language != "auto", let fixed = pairs.first(where: { $0.id == language }) { return fixed }
-        return Languages.pair(for: text, among: pairs)
+        return Languages.pair(for: text, closest: closest, among: pairs)
     }
 
     func nextPair(after id: String) -> LanguagePair? {
