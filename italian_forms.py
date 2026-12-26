@@ -181,6 +181,10 @@ def candidate_terms(word, sentence="", forms=None):
     # The reflexive verb: before the word when the sentence says so ("ti
     # alzi" -> alzarsi), after it when it only might be ("per prepararti").
     reflexive = reflexive_reading(word, sentence, forms) if forms.italian else None
+    # "c'entra" -> entrarci; "ci tengo" -> tenere, then tenerci.
+    pronominal = pronominal_reading(word, sentence, forms) if forms.italian else None
+    if pronominal and pronominal["certain"]:
+        terms.append(pronominal["lemma"])
     if reflexive and reflexive["certain"]:
         terms.append(reflexive["lemma"])
     # After a pronoun or "non" the word is a verb: "mi manca" is mancare, not
@@ -195,6 +199,8 @@ def candidate_terms(word, sentence="", forms=None):
         verbs = [r[0] for r in _finite(forms, w)
                  if not r[0].endswith("rsi") and "negativo" not in r[1]]  # "non porti" is porsi's
         terms.extend(l for l in dict.fromkeys(verbs) if l not in terms and _main_lemma(forms, l))
+    if pronominal and pronominal["lemma"] == w:
+        terms.append(pronominal["base"])  # "pensarci": pensare too
     elided = ELISION.match(w)
     if elided and forms.lang == "en":
         # English has no elided article: "don't" is one word, not "t", and
@@ -214,6 +220,8 @@ def candidate_terms(word, sentence="", forms=None):
             terms.extend(_word_lemmas(forms, w))
     if reflexive and not reflexive["certain"]:
         terms.append(reflexive["lemma"])
+    if pronominal:
+        terms.append(pronominal["lemma"])
     return list(dict.fromkeys(terms))
 
 
@@ -727,6 +735,187 @@ def describe_reflexive(word, sentence, found, forms):
     return f"{found.get('phrase', pronoun)} {text} {mark}"
 
 
+# ---------------------------------------------------------------------------
+# Verbs whose "ci" or "la" gives them a meaning of their own: "c'entra" is
+# entrarci (to have to do with), "ce la faccio" farcela, "me la cavo"
+# cavarsela. Only those with their own Wiktionary entry count.
+
+ENCLITIC_CI_LA = re.compile(r"^(.+?r|.+ndo)(ci|(?:me|te|se|ce|ve)la)$")
+# "ci" is mostly this verb's own; elsewhere it is as often "us" or "there"
+# ("ci vede": he sees us), so the plain verb comes first.
+CI_FIRST = {"entrarci", "volerci"}
+
+
+def own_entry(term, forms):
+    """Is term such a verb? Apple's dictionary answers it with the plain one."""
+    if term.endswith("rsene"):
+        return True
+    return (term.endswith(("rci", "rcela", "rsela"))
+            and any(pos == "v" for pos, _ in forms.glosses(term)))
+
+
+def _attached(forms, base, pronouns):
+    """(entrare, "ci") -> entrarci; (fare, "ce la") -> farcela;
+    (cavare, "me la") -> cavarsela. None if there is no such verb."""
+    reflexive = reflexive_infinitive(base)
+    if not reflexive or base in AUXILIARIES and pronouns == "ci":
+        return None  # "c'è", "ci sono" stay essere
+    stem = reflexive[:-2]
+    endings = ["ci"] if pronouns == "ci" else ["cela", "sela"] if pronouns == "ce la" else ["sela"]
+    return next((stem + e for e in endings if own_entry(stem + e, forms)), None)
+
+
+def _ci_la_before(tokens, at):
+    """(pronouns, the verb without them, where they start), or None:
+    "c'entra", "ci vuole", "ce l'ho", "me la cavo"."""
+    token = tokens[at]
+    if token.startswith("c'"):
+        return "ci", token[2:], at
+    if at >= 1 and tokens[at - 1] == "ci":
+        return "ci", token, at - 1
+    if at >= 1 and token.startswith("l'") and tokens[at - 1] in PAIRED_REFLEXIVE:
+        return tokens[at - 1] + " la", token[2:], at - 1
+    if at >= 2 and tokens[at - 1] == "la" and tokens[at - 2] in PAIRED_REFLEXIVE:
+        return tokens[at - 2] + " la", token, at - 2
+    return None
+
+
+def _subject_agrees(lemma, pronouns, readings):
+    """"me la cavo" is io; "me la fa" is somebody else's doing. The pronoun
+    also settles the person of "sia", which is io, tu and lui."""
+    if not lemma.endswith("sela"):
+        return readings
+    pronoun = PAIRED_REFLEXIVE[pronouns[:2]]
+    person, number = REFLEXIVE_PRONOUNS[pronoun]
+    found = []
+    for base, text in readings:
+        if _agrees(pronoun, text):
+            tense, _, detail = text.partition(" · ")
+            own = number or ("plurale" if "plurale" in detail else "singolare")
+            found.append((base, f"{tense} · {person}ª persona {own}"))
+    return list(dict.fromkeys(found))
+
+
+def pronominal_reading(word, sentence="", forms=None):
+    """The verb with "ci" or "la" a word belongs to, or None.
+    -> {"lemma": "entrarci", "base": "entrare", "certain": True,
+        "text": "c'entra → indicativo presente · ... (pronominale)"}
+    certain is False when the plain verb is as likely."""
+    forms = forms or Forms()
+    if not forms.italian or forms.db is None or not word:
+        return None
+    w = word.lower().replace("’", "'")
+    tokens = [t.lower().replace("’", "'") for t in TOKEN.findall(sentence or "")]
+    if w not in tokens:
+        tokens = [w]
+    at = tokens.index(w)
+    after = tokens[at + 1] if at + 1 < len(tokens) else ""
+
+    def result(lemma, base, text, certain=None):
+        if certain is None:
+            certain = lemma in CI_FIRST or lemma.endswith("la")
+        return {"lemma": lemma, "base": base, "certain": certain, "text": f"{text} (pronominale)"}
+
+    # Attached: "entrarci", "farcela", "cavandomela", "prenditela".
+    match = ENCLITIC_CI_LA.match(w)
+    if match:
+        stem, tail = match.groups()
+        pronouns = tail if tail == "ci" else tail[:2] + " la"
+        if stem.endswith("r"):
+            kind, bases = "infinito", [b for b in (stem + "e", stem + "re") if forms.glosses(b)]
+        else:
+            kind, bases = "gerundio", [l for l, d in forms.lookup(stem) if "gerund" in d.lower()]
+        for base in bases:
+            lemma = _attached(forms, base, pronouns)
+            if not lemma:
+                continue
+            certain = None
+            if pronouns == "te la" and tokens[:at] == ["non"]:
+                return result(lemma, base, f"non {w} → imperativo negativo · 2ª persona singolare")
+            if lemma.endswith("sela") and pronouns != "se la":
+                back = _back(tokens, at)
+                modal = [r for r in _finite(forms, tokens[back]) if r[0] in MODALS] if back >= 0 else []
+                if modal and not _subject_agrees(lemma, pronouns, modal):
+                    return None  # "puoi farmela vedere": me is an object
+                certain = bool(modal)
+            return result(lemma, base, f"{w} → {kind}", certain)
+    for lemma, _ in forms.lookup(w):
+        if lemma.endswith(("rci", "rcela", "rsela")) and own_entry(lemma, forms) and "'" not in w:
+            labels = [label(d) for l, d in forms.lookup(w) if l == lemma and "imperative" in d
+                      and "negative" not in d]
+            if any(labels):
+                base = _base_of(forms, re.sub(r"(ci|cela|sela)$", "si", lemma))
+                return result(lemma, base, f"{w} → {_join([l for l in labels if l])}")
+
+    # Before a finite verb: "c'entra", "ci vuole", "ce la faccio".
+    before = _ci_la_before(tokens, at)
+    if before:
+        pronouns, verb, start = before
+        readings = [r for r in _finite(forms, verb) if not r[1].startswith("imperativo")]
+        for base in dict.fromkeys(r[0] for r in readings):
+            lemma = _attached(forms, base, pronouns)
+            mine = lemma and _subject_agrees(lemma, pronouns, [r for r in readings if r[0] == base])
+            if not mine:
+                continue
+            certain = None
+            if lemma == "volerci":
+                mine = [r for r in mine if "3ª" in r[1]]
+                if not mine or _infinitive(forms, after):
+                    continue  # "ci vuole aiutare": he wants to help us
+                certain = after not in {"bene", "male"}  # "ci vuole bene": he loves us
+            elif lemma == "avercela":
+                certain = after == "con"  # "ce l'ho" alone: I have it
+            return result(lemma, base, " ".join(tokens[start:at + 1]) + " → " + _join([r[1] for r in mine]),
+                          certain)
+
+    # "non te la prendere"
+    if tokens[max(0, at - 3):at] == ["non", "te", "la"] and w.endswith("re"):
+        lemma = _attached(forms, w, "te la")
+        if lemma:
+            return result(lemma, w, f"non te la {w} → imperativo negativo · 2ª persona singolare")
+
+    # Before the auxiliary or modal: "c'è voluto", "ce l'ho fatta", "ce la posso fare".
+    back = _back(tokens, at)
+    before = _ci_la_before(tokens, back) if back >= 0 else None
+    if not before:
+        return None
+    pronouns, auxiliary, start = before
+    finite = _finite(forms, auxiliary)
+    phrase = " ".join(tokens[start:at + 1])
+    for base in dict.fromkeys(r[0] for r in _verb_readings(forms, w) if _participle(r[1])):
+        lemma = _attached(forms, base, pronouns)
+        if not lemma or pronouns != "ci" and w[-1] != "a":
+            continue
+        wanted = ({"essere"} if lemma.endswith("sela") or lemma in CI_FIRST
+                  else {"avere"} if lemma.endswith("cela") else AUXILIARIES)
+        mine = _subject_agrees(lemma, pronouns, [r for r in finite if r[0] in wanted])
+        if lemma == "volerci":
+            mine = [r for r in mine if "3ª" in r[1]]
+        tenses = {r[1].partition(" · ")[0] for r in mine}
+        tense = next((t for t in AUX_PREFERENCE if t in tenses), "")
+        if tense not in COMPOUND:
+            continue
+        persons = [r[1].partition(" · ")[2] for r in mine if r[1].startswith(tense + " · ")]
+        if pronouns == "ci" and mine[0][0] == "essere":  # "ci sono volute": loro
+            number = "plurale" if w[-1] in "ie" else "singolare"
+            persons = [p for p in persons if p.endswith(number)] or persons
+        return result(lemma, base, f"{phrase} → {COMPOUND[tense]} · " + " / ".join(dict.fromkeys(persons)))
+    kind, wanted = (("gerundio", {"stare"}) if w.endswith("ndo") else ("infinito", MODALS))
+    bases = ([l for l, d in forms.lookup(w) if "gerund" in d.lower()] if w.endswith("ndo")
+             else [w] if w.endswith("re") else [])
+    for base in bases:
+        lemma = _attached(forms, base, pronouns)
+        if lemma and _subject_agrees(lemma, pronouns, [r for r in finite if r[0] in wanted]):
+            return result(lemma, base, f"{w} → {kind}")
+    return None
+
+
+def _infinitive(forms, token):
+    """"aiutare", "aiutarla"."""
+    bare = CLITIC_INFINITIVE.sub("re", token)
+    return bare.endswith("re") and any(pos == "v" for pos, _ in forms.glosses(bare))
+
+
 def analyse(word, sentence="", lemma=None, forms=None):
     """-> {"text": "ha tentato → passato prossimo · 3ª persona singolare",
            "lemma": "tentare", "compound": True}; text is "" if unknown."""
@@ -740,6 +929,10 @@ def analyse(word, sentence="", lemma=None, forms=None):
         if found and found["lemma"] == lemma.lower():
             text = describe_reflexive(word, sentence, found, forms)
             return {"text": text, "lemma": found["lemma"], "compound": False}
+    if lemma and forms.italian and lemma.lower().endswith(("rci", "rcela", "rsela")):
+        found = pronominal_reading(word, sentence, forms)
+        if found and found["lemma"] == lemma.lower():
+            return {"text": found["text"], "lemma": found["lemma"], "compound": False}
     readings = _verb_readings(forms, word, lemma)
     if not readings and lemma and forms.italian:
         regular = _regular_participle(word, lemma)

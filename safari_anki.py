@@ -414,6 +414,11 @@ def wiktionary_note(forms, term, surface, sentence, url, title):
 XREF = re.compile(r'class="xr(?:\s[^"]*)?"[^>]*>(?:<[^>]+>)*([^<]+)')  # the target, not "xrg" ("see")
 
 
+def own_verb(forms, term):
+    from italian_forms import own_entry
+    return own_entry(term, forms)
+
+
 def entry_for(profile_name, profile, term, surface, sentence, url, title, follow=True):
     """(fields, tags) for one lookup term, or None. Phrases and elided tokens
     ("all'epoca") come from Wiktionary, English ones from Apple's dictionary
@@ -437,12 +442,15 @@ def entry_for(profile_name, profile, term, surface, sentence, url, title, follow
     # language), then the monolingual dictionary of the source language.
     found = resolve(profile_name, profile, term, ("primary",))
     if found and forms is not None and forms.italian and (
-            term.endswith("rsene") or term.endswith("rsi") and term != surface.lower()):
+            own_verb(forms, term) or term.endswith("rsi") and term != surface.lower()):
         # The reflexive verb of the clicked word ("ti alzi" -> alzarsi): Apple
         # answers with "alzare"; keep its "alzarsi" section, or else take
         # Wiktionary's own entry rather than repeat the plain verb. For
-        # "andarsene" it answers with "andare", even for the word itself.
-        cut = only_form(found[0], term)
+        # "andarsene" or "entrarci" it answers with "andare", "entrare", even
+        # for the word itself.
+        # Its "entrarci" and "farcela" stand inside a section of the plain
+        # verb, whose meanings would come first: always Wiktionary's.
+        cut = None if term.endswith(("rci", "rcela", "rsela")) else only_form(found[0], term)
         if not cut:
             return wiktionary_note(forms, term, surface, sentence, url, title)
         found = (cut, found[1], found[2])
@@ -484,7 +492,7 @@ def candidate_entries(profile_name, profile, word, sentence, url, title):
             continue
         group = [{"term": term, "fields": found[0], "tags": found[1]}]
         # The same spelling as another word: "lead" the metal, after the verb.
-        if "wiktionary" not in found[1] and not (forms is not None and forms.italian and term.endswith(("rsi", "rsene"))):
+        if "wiktionary" not in found[1] and not (forms is not None and forms.italian and (term.endswith("rsi") or own_verb(forms, term))):
             for other in other_entries(profile_name, profile, term, forms):
                 if len(group) > MAX_OTHER_ENTRIES:
                     break

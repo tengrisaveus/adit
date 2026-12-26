@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from italian_forms import (DB_PATH, Forms, _regular_participle, analyse,  # noqa: E402
-                           candidate_terms, label, reflexive_reading)
+                           candidate_terms, label, pronominal_reading, reflexive_reading)
 
 HAS_DATA = os.path.exists(DB_PATH)
 
@@ -269,6 +269,61 @@ class ReflexiveTests(unittest.TestCase):
 
     def text(self, word, sentence, lemma):
         return analyse(word, sentence, lemma, self.forms)["text"]
+
+
+@unittest.skipUnless(HAS_DATA, "data/it-forms.sqlite not built")
+class PronominalTests(unittest.TestCase):
+    """Verbs with "ci" or "la" that have a meaning of their own."""
+    forms = Forms() if HAS_DATA else None
+
+    def lemma(self, word, sentence):
+        found = pronominal_reading(word, sentence, self.forms)
+        return found and (found["lemma"], found["certain"])
+
+    def test_first_reading(self):
+        for word, sentence, lemma, text in [
+                ("c'entra", "Che c'entra?", "entrarci", "c'entra → indicativo presente · 3ª persona singolare"),
+                ("c’entrano", "Loro non c’entrano.", "entrarci",
+                 "c'entrano → indicativo presente · 3ª persona plurale"),
+                ("entrarci", "Non voglio entrarci.", "entrarci", "entrarci → infinito"),
+                ("vuole", "Ci vuole tempo.", "volerci", "ci vuole → indicativo presente · 3ª persona singolare"),
+                ("volute", "Ci sono volute due ore.", "volerci",
+                 "ci sono volute → passato prossimo · 3ª persona plurale"),
+                ("faccio", "Non ce la faccio più.", "farcela",
+                 "ce la faccio → indicativo presente · 1ª persona singolare"),
+                ("fatta", "Ce l'ho fatta!", "farcela", "ce l'ho fatta → passato prossimo · 1ª persona singolare"),
+                ("fare", "Ce la posso fare.", "farcela", "fare → infinito"),
+                ("farcela", "Devo farcela.", "farcela", "farcela → infinito"),
+                ("cavo", "Me la cavo.", "cavarsela", "me la cavo → indicativo presente · 1ª persona singolare"),
+                ("cavata", "Se la sono cavata.", "cavarsela",
+                 "se la sono cavata → passato prossimo · 3ª persona plurale"),
+                ("goduta", "Credo che me la sia goduta.", "godersela",
+                 "me la sia goduta → congiuntivo passato · 1ª persona singolare"),
+                ("goduta", "Pensa che se la sia goduta.", "godersela",
+                 "se la sia goduta → congiuntivo passato · 3ª persona singolare"),
+                ("cavarmela", "Posso cavarmela.", "cavarsela", "cavarmela → infinito"),
+                ("prendere", "Non te la prendere!", "prendersela",
+                 "non te la prendere → imperativo negativo · 2ª persona singolare"),
+                ("prendertela", "Non prendertela!", "prendersela",
+                 "non prendertela → imperativo negativo · 2ª persona singolare")]:
+            self.assertEqual(self.lemma(word, sentence), (lemma, True), sentence)
+            self.assertEqual(candidate_terms(word, sentence, self.forms)[0], lemma, sentence)
+            self.assertEqual(analyse(word, sentence, lemma, self.forms)["text"], text + " (pronominale)")
+
+    def test_after_the_plain_verb(self):
+        self.assertEqual(candidate_terms("tengo", "Ci tengo molto.", self.forms)[0], "tenere")
+        self.assertEqual(self.lemma("tengo", "Ci tengo molto."), ("tenerci", False))
+        self.assertEqual(candidate_terms("pensarci", "Devo pensarci.", self.forms)[:2], ["pensare", "pensarci"])
+        self.assertEqual(self.lemma("vuole", "Mamma ci vuole bene."), ("volerci", False))
+        self.assertEqual(self.lemma("l'ho", "Ce l'ho qui."), ("avercela", False))
+        self.assertEqual(self.lemma("l'ho", "Ce l'ho con te."), ("avercela", True))
+
+    def test_plain_verb_only(self):
+        for word, sentence in [("vuole", "Lui ci vuole aiutare."), ("entra", "Entra in casa."),
+                               ("centra", "Centra il bersaglio."), ("c'è", "C'è un problema."),
+                               ("fa", "Me la fa vedere."), ("porta", "Me la porta domani."),
+                               ("farmela", "Puoi farmela vedere?"), ("svegliamo", "Ci svegliamo.")]:
+            self.assertIsNone(self.lemma(word, sentence), sentence)
 
 
 @unittest.skipUnless(HAS_DATA, "data/it-forms.sqlite not built")
