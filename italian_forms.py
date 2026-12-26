@@ -322,7 +322,8 @@ def _regular_participle(word, lemma):
 # pronoun is reflexive when it is the subject's own person (ti + tu), and an
 # object otherwise (ti + io). Enclitic infinitives follow the verb they hang
 # on: "devi prepararti" (tu + ti) is prepararsi, "posso aiutarti" (io + ti)
-# is aiutare; with no such verb in sight both readings are offered.
+# is aiutare; with no such verb in sight both readings are offered. With "ne"
+# the verb may be one of its own: "me ne vado" is andarsene.
 
 REFLEXIVE_PRONOUNS = {"mi": ("1", "singolare"), "ti": ("2", "singolare"), "si": ("3", ""),
                       "ci": ("1", "plurale"), "vi": ("2", "plurale")}
@@ -338,6 +339,8 @@ MODALS = {"dovere", "potere", "volere", "sapere"}
 CLITICS_BEFORE_VERB = {"mi", "ti", "ci", "vi", "si", "ne", "non"}
 # "me lo dice", "te la porto", "se ne va": the first pronoun of a pair.
 CLITIC_PAIR = {"me", "te", "ce", "ve", "se", "glie"}
+# The reflexive pronoun before another one: "me le sono lavate".
+PAIRED_REFLEXIVE = {"me": "mi", "te": "ti", "se": "si", "ce": "ci", "ve": "vi"}
 
 
 def _word_lemmas(forms, word):
@@ -410,10 +413,56 @@ def _reflexive_of(forms, lemmas):
     return None
 
 
+def _with_ne(forms, lemmas):
+    """andare -> andarsene, fregare -> fregarsene: verbs of their own, with
+    their own entry. None for a mere "compound of ... with ne"."""
+    for lemma in lemmas:
+        reflexive = reflexive_infinitive(lemma)
+        if reflexive and forms.glosses(reflexive[:-1] + "ene"):
+            return reflexive[:-1] + "ene"
+    return None
+
+
+ENCLITIC_NE = re.compile(r"^(.+)(me|te|se|ce|ve)ne$")
+
+
+def _enclitic_ne(forms, w, tokens, at):
+    """andarmene, andandosene, andatosene, vattene -> andarsene, or None."""
+    imperatives = [l for l, d in forms.lookup(w)
+                   if l.endswith("rsene") and "imperative" in d and "negative" not in d
+                   and forms.glosses(l)]
+    match = ENCLITIC_NE.match(w)
+    if not match:
+        return None
+    stem, pronoun = match.group(1), PAIRED_REFLEXIVE[match.group(2)]
+    found = {"pronoun": pronoun, "certain": True, "verb": w}
+    if stem.endswith("r") and forms.glosses(stem + "sene"):
+        lemma = stem + "sene"
+        found.update(lemma=lemma, base=_base_of(forms, stem + "si"), kind="infinitive")
+        if at is not None:
+            if pronoun == "ti" and tokens[:at] == ["non"]:  # "non andartene!"
+                return {**found, "kind": "negative imperative", "phrase": f"non {w}"}
+            back = _back(tokens, at)
+            modal = [r for r in _finite(forms, tokens[back]) if r[0] in MODALS] if back >= 0 else []
+            if modal and not any(_agrees(pronoun, r[1]) for r in modal):
+                return None  # "vuole farmene una copia": me is an object
+        return found
+    for kind, wanted in (("gerund", "gerund"), ("participle", "past participle")):
+        bases = [l for l, d in forms.lookup(stem) if wanted in d.lower()]
+        lemma = _with_ne(forms, bases)
+        if lemma:
+            return {**found, "lemma": lemma, "base": bases[0], "kind": kind}
+    if imperatives:
+        return {**found, "lemma": imperatives[0], "kind": "imperative",
+                "base": _base_of(forms, imperatives[0][:-3] + "i")}
+    return None
+
+
 def reflexive_reading(word, sentence="", forms=None):
     """The reflexive verb a word belongs to in its sentence, or None.
     -> {"lemma": "alzarsi", "pronoun": "ti", "certain": True,
-        "kind": "finite" | "infinitive" | "gerund" | "imperative",
+        "kind": "finite" | "compound" | "infinitive" | "gerund" |
+                "participle" | "imperative" | "negative imperative",
         "verb": the token carrying the tense, "base": "alzare"}
     certain is False when nothing in the sentence decides it."""
     forms = forms or Forms()
@@ -428,6 +477,11 @@ def reflexive_reading(word, sentence="", forms=None):
     if elided:
         pronoun, verb = elided.group(1) + "i", elided.group(2)
         return _proclitic(forms, pronoun, verb, [r for r in _finite(forms, verb)])
+
+    # Two enclitic pronouns: "andarmene", "vattene".
+    pronominal = _enclitic_ne(forms, w, tokens, at)
+    if pronominal:
+        return pronominal
 
     # Enclitic pronoun: "prepararti", "alzandomi".
     tail = w[-2:]
@@ -476,31 +530,160 @@ def reflexive_reading(word, sentence="", forms=None):
                     "certain": True, "kind": "imperative", "verb": w,
                     "base": _base_of(forms, lemma)}
 
+    # Participle with its pronoun: "svegliatomi", "accortosi" ("vestiti" and
+    # "partiti" are words of their own).
+    if tail in REFLEXIVE_PRONOUNS and len(w) > 4 and not forms.lookup(w) and not forms.lemma_pos(w):
+        lemma, base = _participle_reflexive(forms, w[:-2])
+        if lemma:
+            return {"lemma": lemma, "pronoun": tail, "certain": True,
+                    "kind": "participle", "verb": w, "base": base}
+
     if at is None or at == 0:
         return None
     previous = tokens[at - 1]
     # "mi alzo"
     if previous in REFLEXIVE_PRONOUNS:
-        return _proclitic(forms, previous, w, _finite(forms, w))
-    # "mi sono alzato": the pronoun goes with the auxiliary.
-    if at >= 2 and tokens[at - 2] in REFLEXIVE_PRONOUNS:
-        aux = [r for r in _finite(forms, previous) if r[0] == "essere"]
-        if aux:
-            participle = [r[0] for r in _verb_readings(forms, w) if _participle(r[1])]
-            return _proclitic(forms, tokens[at - 2], w, aux, lemmas=participle, kind="compound")
-        # "mi devo preparare": the pronoun climbs onto the modal.
-        modal = [r for r in _finite(forms, previous) if r[0] in MODALS]
-        if modal and w.endswith("re"):
-            lemma = reflexive_infinitive(w)
-            if lemma and forms.glosses(lemma):
-                if not any(_agrees(tokens[at - 2], r[1]) for r in modal):
-                    return None
-                return {"lemma": lemma, "pronoun": tokens[at - 2], "certain": True,
-                        "kind": "infinitive", "verb": w, "base": w}
+        return _proclitic(forms, previous, w, _finite(forms, w)) or _climbed(forms, tokens, at)
+    # "me ne vado": andarsene; "me ne compro due" stays comprare.
+    if previous == "ne" and at >= 2 and tokens[at - 2] in PAIRED_REFLEXIVE:
+        found = _proclitic(forms, PAIRED_REFLEXIVE[tokens[at - 2]], w, _finite(forms, w), _with_ne)
+        if found:
+            return {**found, "phrase": f"{tokens[at - 2]} ne"}
+    return _climbed(forms, tokens, at)
+
+
+def _participle_reflexive(forms, word, ne=False):
+    """alzato -> (alzarsi, alzare), accorto -> (accorgersi, accorgere); with
+    ne, andato -> (andarsene, andare) if there is such a verb."""
+    if ne:
+        bases = [r[0] for r in _verb_readings(forms, word) if _participle(r[1])]
+        lemma = _with_ne(forms, bases)
+        if lemma:
+            return lemma, bases[0]
+    for lemma in dict.fromkeys(r[0] for r in _verb_readings(forms, word) if _participle(r[1])):
+        if lemma in {"essere", "stare"}:  # "ci siamo già stati": been there
+            continue
+        if lemma.endswith("rsi"):
+            return lemma, _base_of(forms, lemma)
+        reflexive = _reflexive_of(forms, [lemma])
+        if reflexive:
+            return reflexive, lemma
+    return None, None
+
+
+def _back(tokens, at):
+    """Position of the word before at, adverbs skipped ("sono già alzato");
+    -1 at the start of the sentence."""
+    at -= 1
+    while at >= 0 and tokens[at] in ADVERBS_BETWEEN:
+        at -= 1
+    return at
+
+
+def _pronoun_before(tokens, at):
+    """The reflexive pronoun of the auxiliary at position at.
+    -> (pronoun, the auxiliary without it, the object pronoun between them,
+    where the phrase starts), or None. "mi sono", "s'è", "me le sono",
+    "me ne sono", "se n'è", "se l'è"."""
+    token = tokens[at]
+    elided = ELIDED_PRONOUN.match(token)
+    if elided:
+        return elided.group(1) + "i", elided.group(2), "", at
+    pair = re.match(r"^([ln])'(.+)$", token)
+    if pair:
+        if at >= 1 and tokens[at - 1] in PAIRED_REFLEXIVE:
+            return (PAIRED_REFLEXIVE[tokens[at - 1]], pair.group(2),
+                    "ne" if pair.group(1) == "n" else "l'", at - 1)
+        return None
+    if at >= 1 and tokens[at - 1] in REFLEXIVE_PRONOUNS:
+        return tokens[at - 1], token, "", at - 1
+    if at >= 2 and tokens[at - 1] in {"lo", "la", "li", "le", "ne"} and tokens[at - 2] in PAIRED_REFLEXIVE:
+        return PAIRED_REFLEXIVE[tokens[at - 2]], token, tokens[at - 1], at - 2
     return None
 
 
-def _proclitic(forms, pronoun, verb, readings, lemmas=None, kind="finite"):
+def _climbed(forms, tokens, at):
+    """The pronoun stands with the auxiliary or modal, not with the word:
+    "mi sono già alzato", "mi sto alzando", "mi sono dovuto alzare"."""
+    w = tokens[at]
+    # "non te ne andare"
+    if tokens[max(0, at - 3):at] == ["non", "te", "ne"] and w.endswith("re"):
+        lemma = _with_ne(forms, [w])
+        if lemma:
+            return {"lemma": lemma, "pronoun": "ti", "certain": True, "kind": "negative imperative",
+                    "verb": w, "base": w, "phrase": f"non te ne {w}"}
+    # "non ti alzare": the negative imperative, always tu + ti.
+    if (at >= 2 and tokens[at - 1] == "ti" and tokens[at - 2] == "non" and w.endswith("re")):
+        lemma = reflexive_infinitive(w)
+        if lemma and forms.glosses(lemma):
+            return {"lemma": lemma, "pronoun": "ti", "certain": True,
+                    "kind": "negative imperative", "verb": w, "base": w,
+                    "phrase": f"non ti {w}"}
+
+    back = _back(tokens, at)
+    if back < 0:
+        return None
+    # "dopo essermi alzato", "essendosi alzato", "essersene andato"
+    enclitic = re.match(r"^(esser|essendo)(?:(mi|ti|si|ci|vi)|(me|te|se|ce|ve)ne)$", tokens[back])
+    if enclitic:
+        participle, base = _participle_reflexive(forms, w, ne=bool(enclitic.group(3)))
+        if not participle:
+            return None
+        tense = "infinito" if enclitic.group(1) == "esser" else "gerundio"
+        return {"lemma": participle, "pronoun": enclitic.group(2) or PAIRED_REFLEXIVE[enclitic.group(3)],
+                "certain": True,
+                "kind": "compound", "verb": w, "base": base,
+                "phrase": " ".join(tokens[back:at + 1]), "tense": COMPOUND[tense], "persons": []}
+
+    if any(_participle(r[1]) for r in _verb_readings(forms, w)):
+        kind, auxiliaries = "compound", {"essere"}
+    elif w.endswith("ndo"):
+        kind, auxiliaries = "gerund", {"stare"}
+    elif w.endswith("re"):
+        kind, auxiliaries = "infinitive", MODALS
+        # "mi sono dovuto alzare": essere before the modal's participle.
+        if any(r[0] in MODALS and _participle(r[1]) for r in _verb_readings(forms, tokens[back])):
+            back, auxiliaries = _back(tokens, back), {"essere"}
+    else:
+        return None
+    before = _pronoun_before(tokens, back) if back >= 0 else None
+    if not before:
+        return None
+    pronoun, auxiliary, between, start = before
+    ne = between == "ne"  # "me ne sono andato": andarsene, not andarsi
+    if kind == "compound":
+        lemma, base = _participle_reflexive(forms, w, ne)
+    else:
+        bases = [w] if kind == "infinitive" else [
+            l for l, d in forms.lookup(w) if "gerund" in d.lower()]
+        lemma = (ne and _with_ne(forms, bases)) or _reflexive_of(forms, bases)
+        base = bases[0] if bases else None
+    if not lemma:
+        return None
+    agreeing = [r for r in _finite(forms, auxiliary)
+                if r[0] in auxiliaries and _agrees(pronoun, r[1])]
+    if not agreeing:
+        return None
+    found = {"lemma": lemma, "pronoun": pronoun, "certain": True, "kind": kind,
+             "verb": w, "base": base}
+    if kind != "compound":
+        return found
+    person, number = REFLEXIVE_PRONOUNS[pronoun]
+    # The participle agrees with the subject: "mi sono piaciuti" is loro. With
+    # an object pronoun it agrees with that one ("me le sono lavate").
+    if not between and number and (w[-1] in "ie") != (number == "plurale"):
+        return None
+    tenses = {r[1].partition(" · ")[0] for r in agreeing}
+    tense = next((t for t in AUX_PREFERENCE if t in tenses), "")
+    if tense not in COMPOUND:
+        return None
+    numbers = [number] if number else [n for n in ("singolare", "plurale") if any(
+        r[1].startswith(tense + " · ") and n in r[1] for r in agreeing)]
+    return {**found, "phrase": " ".join(tokens[start:at + 1]), "tense": COMPOUND[tense],
+            "persons": [f"{person}ª persona {n}" for n in numbers]}
+
+
+def _proclitic(forms, pronoun, verb, readings, find=None):
     """Pronoun before a finite verb: reflexive only if their persons agree."""
     # "Mi porti un caffè?" is tu porti; the subjunctive that would agree with
     # "mi" only counts when the verb has no other reading.
@@ -508,36 +691,40 @@ def _proclitic(forms, pronoun, verb, readings, lemmas=None, kind="finite"):
     agreeing = [r for r in (plain or readings) if _agrees(pronoun, r[1])]
     if not agreeing:
         return None
-    lemmas = lemmas or list(dict.fromkeys(r[0] for r in agreeing))
-    if any(l.endswith("rsi") for l in lemmas):
+    lemmas = list(dict.fromkeys(r[0] for r in agreeing))
+    if not find and any(l.endswith("rsi") for l in lemmas):
         return None  # already the reflexive verb ("mi accorgo": accorgersi)
-    lemma = _reflexive_of(forms, lemmas)
+    lemma = (find or _reflexive_of)(forms, lemmas)
     if not lemma:
         return None
-    return {"lemma": lemma, "pronoun": pronoun, "certain": True, "kind": kind,
+    return {"lemma": lemma, "pronoun": pronoun, "certain": True, "kind": "finite",
             "verb": verb, "base": lemmas[0]}
 
 
 def describe_reflexive(word, sentence, found, forms):
-    """'ti alzi → indicativo presente · 2ª persona singolare (riflessivo)'."""
+    """'ti alzi → indicativo presente · 2ª persona singolare (riflessivo)';
+    'me ne vado → ... (pronominale)' for andarsene."""
+    mark = "(pronominale)" if found["lemma"].endswith("rsene") else "(riflessivo)"
     kind, pronoun, verb = found["kind"], found["pronoun"], found["verb"]
     if kind == "infinitive":
-        return f"{word} → infinito (riflessivo)"
+        return f"{word} → infinito {mark}"
     if kind == "gerund":
-        return f"{word} → gerundio (riflessivo)"
+        return f"{word} → gerundio {mark}"
     if kind == "imperative":
         labels = [label(d) for l, d in forms.lookup(verb)
                   if l == found["lemma"] and "negative" not in d]
-        return f"{word} → {_join([l for l in labels if l])} (riflessivo)"
+        return f"{word} → {_join([l for l in labels if l])} {mark}"
+    if kind == "negative imperative":
+        return f"{found['phrase']} → imperativo negativo · 2ª persona singolare {mark}"
+    if kind == "participle":
+        return f"{word} → participio passato {mark}"
     if kind == "compound":
-        text = describe(verb, sentence, found["base"], forms)
-        phrase = text.split(" → ")[0]
-        return f"{pronoun} {text} (riflessivo)" if not phrase.startswith(pronoun) else f"{text} (riflessivo)"
+        return f"{found['phrase']} → {' · '.join([found['tense'], *found['persons']])} {mark}"
     readings = [r for r in _verb_readings(forms, verb, found["base"]) if _agrees(pronoun, r[1])]
     if not readings:
         return ""
     text = describe(verb, sentence, found["base"], forms, readings)
-    return f"{pronoun} {text} (riflessivo)"
+    return f"{found.get('phrase', pronoun)} {text} {mark}"
 
 
 def analyse(word, sentence="", lemma=None, forms=None):
@@ -548,7 +735,7 @@ def analyse(word, sentence="", lemma=None, forms=None):
         # The card is about the word as it stands. A form spelled the same
         # belongs to another entry: "grove" the wood is no past of "grave".
         return {"text": "", "lemma": lemma, "compound": False}
-    if lemma and lemma.lower().endswith("rsi") and forms.italian:
+    if lemma and lemma.lower().endswith(("rsi", "rsene")) and forms.italian:
         found = reflexive_reading(word, sentence, forms)
         if found and found["lemma"] == lemma.lower():
             text = describe_reflexive(word, sentence, found, forms)
@@ -638,6 +825,9 @@ BETWEEN_AUX_AND_PARTICIPLE = {
     "soltanto", "proprio", "davvero", "poi", "ben", "bene", "tutto", "spesso",
     "forse", "quasi", "stato", "stata", "stati", "state", "non",
 }
+# The same without "stato": "mi sono stati dati" is a passive.
+ADVERBS_BETWEEN = ((BETWEEN_AUX_AND_PARTICIPLE | BETWEEN_VERB_AND_INFINITIVE)
+                   - {"stato", "stata", "stati", "state"})
 
 
 def _join(labels):

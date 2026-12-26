@@ -436,10 +436,12 @@ def entry_for(profile_name, profile, term, surface, sentence, url, title, follow
     # Bilingual dictionary, then Wiktionary (definitions in the target
     # language), then the monolingual dictionary of the source language.
     found = resolve(profile_name, profile, term, ("primary",))
-    if found and forms is not None and forms.italian and term.endswith("rsi") and term != surface.lower():
+    if found and forms is not None and forms.italian and (
+            term.endswith("rsene") or term.endswith("rsi") and term != surface.lower()):
         # The reflexive verb of the clicked word ("ti alzi" -> alzarsi): Apple
         # answers with "alzare"; keep its "alzarsi" section, or else take
-        # Wiktionary's own entry rather than repeat the plain verb.
+        # Wiktionary's own entry rather than repeat the plain verb. For
+        # "andarsene" it answers with "andare", even for the word itself.
         cut = only_form(found[0], term)
         if not cut:
             return wiktionary_note(forms, term, surface, sentence, url, title)
@@ -482,7 +484,7 @@ def candidate_entries(profile_name, profile, word, sentence, url, title):
             continue
         group = [{"term": term, "fields": found[0], "tags": found[1]}]
         # The same spelling as another word: "lead" the metal, after the verb.
-        if "wiktionary" not in found[1] and not (forms is not None and forms.italian and term.endswith("rsi")):
+        if "wiktionary" not in found[1] and not (forms is not None and forms.italian and term.endswith(("rsi", "rsene"))):
             for other in other_entries(profile_name, profile, term, forms):
                 if len(group) > MAX_OTHER_ENTRIES:
                     break

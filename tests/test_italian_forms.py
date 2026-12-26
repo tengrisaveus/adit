@@ -180,6 +180,84 @@ class ReflexiveTests(unittest.TestCase):
         self.assertEqual(self.text("prepararti", "Devi prepararti.", "prepararsi"),
                          "prepararti → infinito (riflessivo)")
 
+    def test_words_between_pronoun_and_participle(self):
+        for word, sentence in [("svegliato", "Mi sono già svegliato."),
+                               ("svegliato", "Non mi sono ancora svegliato."),
+                               ("svegliato", "Mi sono appena svegliato."),
+                               ("svegliata", "S'è svegliata tardi."),
+                               ("svegliando", "Mi sto svegliando."),
+                               ("svegliando", "Si stava già svegliando."),
+                               ("svegliare", "Mi sono dovuto svegliare presto."),
+                               ("svegliare", "Non ti svegliare!"),
+                               ("svegliato", "Dopo essermi svegliato, ho mangiato."),
+                               ("svegliatomi", "Svegliatomi presto, uscii.")]:
+            self.assertEqual(self.lemma(word, sentence), ("svegliarsi", True), sentence)
+        self.assertEqual(self.lemma("lavate", "Me le sono lavate."), ("lavarsi", True))
+        self.assertEqual(self.lemma("dimenticato", "Me ne sono dimenticato."), ("dimenticarsi", True))
+        self.assertEqual(self.lemma("dimenticato", "Se n'è dimenticato."), ("dimenticarsi", True))
+        self.assertEqual(self.lemma("accorto", "Mi sono accorto dell'errore."), ("accorgersi", True))
+
+    def test_not_reflexive_despite_the_pronoun(self):
+        for word, sentence in [("svegliato", "Ti ho già svegliato."),
+                               ("svegliato", "Mi hanno appena svegliato."),
+                               ("svegliando", "Mi stai svegliando."),
+                               ("svegliare", "Mi ha dovuto svegliare."),
+                               ("piaciuti", "Mi sono sempre piaciuti i gatti."),
+                               ("dati", "Mi sono stati dati due libri."),
+                               ("stati", "Ci siamo già stati."),
+                               ("svegliato", "Sono già svegliato.")]:
+            self.assertIsNone(self.lemma(word, sentence), sentence)
+
+    def test_verbs_with_ne(self):
+        for word, sentence, text in [
+                ("vado", "Me ne vado.", "me ne vado → indicativo presente · 1ª persona singolare"),
+                ("va", "Se ne va domani.", "se ne va → indicativo presente · 3ª persona singolare"),
+                ("andato", "Me ne sono andato.",
+                 "me ne sono andato → passato prossimo · 1ª persona singolare"),
+                ("andata", "Se n'è già andata.",
+                 "se n'è già andata → passato prossimo · 3ª persona singolare"),
+                ("andato", "Dopo essersene andato, chiamò.", "essersene andato → infinito passato"),
+                ("andare", "Me ne devo andare.", "andare → infinito"),
+                ("andando", "Me ne sto andando.", "andando → gerundio"),
+                ("andarmene", "Devo andarmene.", "andarmene → infinito"),
+                ("andarmene", "È ora di andarmene.", "andarmene → infinito"),
+                ("andandosene", "Andandosene, salutò.", "andandosene → gerundio"),
+                ("vattene", "Vattene!", "vattene → imperativo · 2ª persona singolare"),
+                ("andatevene", "Andatevene!", "andatevene → imperativo · 2ª persona plurale"),
+                ("andartene", "Non andartene!",
+                 "non andartene → imperativo negativo · 2ª persona singolare"),
+                ("andare", "Non te ne andare!",
+                 "non te ne andare → imperativo negativo · 2ª persona singolare")]:
+            self.assertEqual(self.lemma(word, sentence), ("andarsene", True), sentence)
+            self.assertEqual(self.text(word, sentence, "andarsene"), text + " (pronominale)")
+        self.assertEqual(self.lemma("frego", "Me ne frego."), ("fregarsene", True))
+        self.assertEqual(self.lemma("stato", "Me ne sono stato a casa."), ("starsene", True))
+
+    def test_ne_without_a_verb_of_its_own(self):
+        self.assertIsNone(self.lemma("compro", "Me ne compro due."))
+        self.assertIsNone(self.lemma("parla", "Se ne parla domani."))
+        self.assertIsNone(self.lemma("vado", "Vado a casa."))
+        self.assertIsNone(self.lemma("va", "Se va bene."))
+        self.assertIsNone(self.lemma("farmene", "Vuole farmene una copia."))
+
+    def test_form_text_of_split_phrases(self):
+        for word, sentence, lemma, text in [
+                ("svegliato", "Mi sono già svegliato.", "svegliarsi",
+                 "mi sono già svegliato → passato prossimo · 1ª persona singolare (riflessivo)"),
+                ("svegliata", "S'è svegliata tardi.", "svegliarsi",
+                 "s'è svegliata → passato prossimo · 3ª persona singolare (riflessivo)"),
+                ("svegliato", "Credo che si sia svegliato.", "svegliarsi",
+                 "si sia svegliato → congiuntivo passato · 3ª persona singolare (riflessivo)"),
+                ("svegliato", "Dopo essermi svegliato, esco.", "svegliarsi",
+                 "essermi svegliato → infinito passato (riflessivo)"),
+                ("lavate", "Me le sono lavate.", "lavarsi",
+                 "me le sono lavate → passato prossimo · 1ª persona singolare (riflessivo)"),
+                ("svegliare", "Non ti svegliare!", "svegliarsi",
+                 "non ti svegliare → imperativo negativo · 2ª persona singolare (riflessivo)"),
+                ("accorto", "Mi sono accorto dell'errore.", "accorgersi",
+                 "mi sono accorto → passato prossimo · 1ª persona singolare (riflessivo)")]:
+            self.assertEqual(self.text(word, sentence, lemma), text)
+
     def test_order_of_readings(self):
         self.assertEqual(candidate_terms("alzi", "Ti alzi presto?", self.forms),
                          ["alzarsi", "alzare", "alzi"])
