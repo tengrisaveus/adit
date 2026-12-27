@@ -347,5 +347,19 @@ class VerbAfterPronounTests(unittest.TestCase):
         self.assertNotIn("portare", self.terms("porta", "La porta è aperta."))
 
 
+@unittest.skipUnless(HAS_DATA, "data/it-forms.sqlite not built")
+class AdverbInsidePhraseTests(unittest.TestCase):
+    forms = Forms() if HAS_DATA else None
+
+    def test_adverb_after_the_verb_is_skipped(self):
+        for word, sentence in [("vale", "Ma ne vale sempre la pena."), ("pena", "Ma ne vale sempre la pena."),
+                               ("pena", "Non ne vale proprio più la pena."), ("vale", "Vale la pena.")]:
+            self.assertEqual(candidate_terms(word, sentence, self.forms)[0], "valere la pena", sentence)
+
+    def test_other_words_are_not_skipped(self):
+        self.assertNotIn("valere la pena", candidate_terms("pena", "Vale molto, ma la pena resta.", self.forms))
+        self.assertNotIn("valere la pena", candidate_terms("sempre", "Ne vale sempre la pena.", self.forms))
+
+
 if __name__ == "__main__":
     unittest.main()

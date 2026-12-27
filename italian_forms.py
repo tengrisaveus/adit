@@ -149,6 +149,41 @@ S_CONTRACTIONS = {"it's", "he's", "she's", "that's", "there's", "here's", "what'
 ELISION = re.compile(r"^([^\W\d_]+)['’]([^\W\d_].*)$")
 
 
+# Adverbs that come between a verb and the rest of its phrase: "ne vale sempre
+# la pena" is still valere la pena.
+ADVERBS_INSIDE_PHRASE = {"sempre", "mai", "più", "anche", "già", "ancora", "proprio", "pure",
+                         "davvero", "veramente", "quasi", "spesso", "forse", "solo", "soltanto",
+                         "almeno", "assolutamente", "certamente", "sicuramente", "comunque",
+                         "però", "invece", "ormai", "subito", "molto", "tanto", "troppo", "poco"}
+
+
+def _without_adverbs(forms, tokens, at):
+    """(tokens, at) less the adverbs right after a verb; the word at position
+    at always stays."""
+    kept, here, after_verb = [], at, False
+    for k, token in enumerate(tokens):
+        if after_verb and k != at and token in ADVERBS_INSIDE_PHRASE:
+            continue
+        if k == at:
+            here = len(kept)
+        kept.append(token)
+        after_verb = bool(_verb_readings(forms, token)) or bool(CLITIC_INFINITIVE.search(token))
+    return kept, here
+
+
+def _phrase_variants(forms, span):
+    """The words as they stand, then with one verb back to its infinitive."""
+    variants = [" ".join(span)]
+    for k, token in enumerate(span):
+        lemmas = [lemma for lemma, text in _verb_readings(forms, token) if not _participle(text)]
+        bare = CLITIC_INFINITIVE.sub("re", token) if forms.italian else token  # farne -> fare
+        if bare != token:
+            lemmas.append(bare)
+        for lemma in dict.fromkeys(lemmas):
+            variants.append(" ".join(span[:k] + [lemma] + span[k + 1:]))
+    return variants
+
+
 def candidate_terms(word, sentence="", forms=None):
     """What a clicked word may stand for, most specific first:
     a Wiktionary phrase around it ("ogni tanto", "faccio a meno" -> "fare a
@@ -160,23 +195,20 @@ def candidate_terms(word, sentence="", forms=None):
     tokens = [t.lower().replace("’", "'") for t in TOKEN.findall(sentence or "")]
     if w in tokens:
         at = tokens.index(w)
+        readings = [(tokens, at)]
+        if forms.italian:
+            closed = _without_adverbs(forms, tokens, at)
+            if closed[0] != tokens:
+                readings.append(closed)
         for size in range(5, 1, -1):
-            for start in range(max(0, at - size + 1), at + 1):
-                span = tokens[start:start + size]
-                if len(span) < size:
-                    continue
-                variants = [" ".join(span)]
-                for k, token in enumerate(span):  # one verb back to its infinitive
-                    lemmas = [lemma for lemma, text in _verb_readings(forms, token)
-                              if not _participle(text)]
-                    bare = CLITIC_INFINITIVE.sub("re", token) if forms.italian else token  # farne -> fare
-                    if bare != token:
-                        lemmas.append(bare)
-                    for lemma in dict.fromkeys(lemmas):
-                        variants.append(" ".join(span[:k] + [lemma] + span[k + 1:]))
-                for phrase in variants:
-                    if phrase not in terms and forms.glosses(phrase):
-                        terms.append(phrase)
+            for words, here in readings:
+                for start in range(max(0, here - size + 1), here + 1):
+                    span = words[start:start + size]
+                    if len(span) < size:
+                        continue
+                    for phrase in _phrase_variants(forms, span):
+                        if phrase not in terms and forms.glosses(phrase):
+                            terms.append(phrase)
     terms = terms[:2]
     # The reflexive verb: before the word when the sentence says so ("ti
     # alzi" -> alzarsi), after it when it only might be ("per prepararti").
